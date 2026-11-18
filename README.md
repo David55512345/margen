@@ -14,7 +14,7 @@ Margen is a Spanish-first reading and study workspace built around your own EPUB
 
 - **Stay in the book:** paginated or scrolling layouts, themes, text scaling and conflict-checked shortcuts. Floating notes avoid opening the sidebar; panel resizing preserves the reading anchor.
 - **Listen and dictate:** browser-provided voices, pause/resume/stop, speed and volume controls, speech commands and answer dictation where supported.
-- **Annotate with context:** highlights, editable notes and flashcards linked to an EPUB passage; manual or explicitly requested AI assistance.
+- **Annotate with context:** highlights, editable notes and flashcards linked to an EPUB passage; manual or explicitly requested AI assistance. Inline LaTeX renders in notes, cards and study material.
 - **Practice what you read:** chapter activities, Feynman explanations, retry controls, flashcard review and Anki-compatible CSV export.
 - **Connect ideas:** place notes and flashcards on a board. Conversions create a new item and retain the original plus its provenance link.
 - **Keep portable copies:** connect a local data folder in supported desktop browsers. The hosted edition can sync a private library across devices through D1/R2.

@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Icon } from "./icons";
+import { MathText } from "./math-text";
+import { DictatableTextarea } from "./dictatable-textarea";
 import type { AssistantEvaluation, LearningPhase, StudyQuestion } from "./study-contract";
 
 export type LearningModalState = {
@@ -31,25 +33,6 @@ type LearningModalProps = {
   questionAIError: string;
   deckBusyQuestionId: string | null;
   deckAddedQuestionIds: string[];
-};
-
-type AnswerSpeechRecognition = {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  maxAlternatives: number;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-  onstart: (() => void) | null;
-  onresult: ((event: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onend: (() => void) | null;
-};
-
-type AnswerSpeechWindow = Window & {
-  SpeechRecognition?: new () => AnswerSpeechRecognition;
-  webkitSpeechRecognition?: new () => AnswerSpeechRecognition;
 };
 
 const PHASE_COPY = {
@@ -83,47 +66,6 @@ export function LearningModal({ state, onAnswer, onSubmit, onContinue, onSkip, o
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
   const [questionDraft, setQuestionDraft] = useState("");
   const [answerDraft, setAnswerDraft] = useState("");
-  const [dictatingTarget, setDictatingTarget] = useState<string | null>(null);
-  const [dictationError, setDictationError] = useState("");
-  const answerRecognitionRef = useRef<AnswerSpeechRecognition | null>(null);
-
-  useEffect(() => () => {
-    answerRecognitionRef.current?.abort();
-    answerRecognitionRef.current = null;
-  }, []);
-
-  const dictateAnswer = (target: string, currentValue: string, apply: (value: string) => void) => {
-    if (answerRecognitionRef.current) {
-      answerRecognitionRef.current.stop();
-      if (dictatingTarget === target) return;
-    }
-    const speechWindow = window as AnswerSpeechWindow;
-    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-    if (!Recognition) {
-      setDictationError("El dictado no está disponible en este navegador.");
-      return;
-    }
-    const recognition = new Recognition();
-    recognition.lang = navigator.language || "es-MX";
-    recognition.interimResults = false;
-    recognition.continuous = false;
-    recognition.maxAlternatives = 1;
-    recognition.onstart = () => { setDictationError(""); setDictatingTarget(target); };
-    recognition.onresult = (event) => {
-      const transcript = Array.from(event.results).map((result) => result[0]?.transcript ?? "").join(" ").trim();
-      if (transcript) apply(`${currentValue.trim()}${currentValue.trim() ? " " : ""}${transcript}`);
-    };
-    recognition.onerror = (event) => {
-      if (event.error !== "aborted" && event.error !== "no-speech") setDictationError("No se pudo reconocer la respuesta. Vuelve a intentarlo.");
-    };
-    recognition.onend = () => {
-      if (answerRecognitionRef.current === recognition) answerRecognitionRef.current = null;
-      setDictatingTarget((current) => current === target ? null : current);
-    };
-    answerRecognitionRef.current = recognition;
-    try { recognition.start(); } catch { answerRecognitionRef.current = null; setDictatingTarget(null); setDictationError("El micrófono ya está ocupado."); }
-  };
-
   const beginQuestionEdit = (questionId: string, prompt: string) => {
     setEditingQuestionId(questionId);
     setQuestionDraft(prompt);
@@ -167,10 +109,10 @@ export function LearningModal({ state, onAnswer, onSubmit, onContinue, onSkip, o
         ) : state.evaluation ? (
           <div className="evaluation-result">
             <div className="evaluation-score"><strong>{state.evaluation.score}</strong><span>/100</span></div>
-            <div><span>RETROALIMENTACIÓN</span><h3>{state.evaluation.feedback}</h3></div>
+            <div><span>RETROALIMENTACIÓN</span><h3><MathText text={state.evaluation.feedback} /></h3></div>
             <div className="evaluation-columns">
-              <section><strong>Fortalezas</strong><ul>{state.evaluation.strengths.length ? state.evaluation.strengths.map((item) => <li key={item}>{item}</li>) : <li>Actividad completada</li>}</ul></section>
-              <section><strong>Por reforzar</strong><ul>{state.evaluation.gaps.length ? state.evaluation.gaps.map((item) => <li key={item}>{item}</li>) : <li>Sin lagunas críticas detectadas</li>}</ul></section>
+              <section><strong>Fortalezas</strong><ul>{state.evaluation.strengths.length ? state.evaluation.strengths.map((item) => <li key={item}><MathText text={item} /></li>) : <li>Actividad completada</li>}</ul></section>
+              <section><strong>Por reforzar</strong><ul>{state.evaluation.gaps.length ? state.evaluation.gaps.map((item) => <li key={item}><MathText text={item} /></li>) : <li>Sin lagunas críticas detectadas</li>}</ul></section>
             </div>
             <section className="learning-question-deck-list" aria-label="Preguntas disponibles para el deck de flashcards">
               <header><div><strong>Preguntas de esta actividad</strong><small>Añade únicamente las que quieras volver a practicar.</small></div></header>
@@ -185,12 +127,12 @@ export function LearningModal({ state, onAnswer, onSubmit, onContinue, onSkip, o
                     <div className="learning-question-deck-copy">
                       {editing ? (
                         <div className="learning-question-inline-editor">
-                          <textarea value={questionDraft} onChange={(event) => setQuestionDraft(event.target.value)} rows={2} aria-label="Editar pregunta" />
-                          <div className="learning-answer-input"><textarea value={answerDraft} onChange={(event) => setAnswerDraft(event.target.value)} rows={3} aria-label="Editar respuesta" placeholder="Respuesta de la flashcard" /><button className={dictatingTarget === `edit-${question.id}` ? "is-listening" : ""} type="button" onClick={() => dictateAnswer(`edit-${question.id}`, answerDraft, setAnswerDraft)} aria-label="Dictar respuesta" title="Dictar respuesta"><Icon name="mic" size={13} /></button></div>
+                          <DictatableTextarea value={questionDraft} onValueChange={setQuestionDraft} dictationLabel="Dictar pregunta" rows={2} aria-label="Editar pregunta" />
+                          <DictatableTextarea value={answerDraft} onValueChange={setAnswerDraft} dictationLabel="Dictar respuesta" rows={3} aria-label="Editar respuesta" placeholder="Respuesta de la flashcard" />
                           <span><button type="button" onClick={() => { setEditingQuestionId(null); setQuestionDraft(""); setAnswerDraft(""); }}>Cancelar</button><button type="button" onClick={saveQuestionEdit} disabled={!questionDraft.trim()}>Aplicar</button></span>
                         </div>
-                      ) : <strong>{question.prompt}</strong>}
-                      {!editing && <p>{state.answers[question.id]?.trim() || "Sin respuesta escrita"}</p>}
+                      ) : <strong><MathText text={question.prompt} /></strong>}
+                      {!editing && <p><MathText text={state.answers[question.id]?.trim() || "Sin respuesta escrita"} /></p>}
                     </div>
                     <div className="learning-question-deck-actions">
                       <button className="question-ai-answer" type="button" onClick={() => onAnswerWithAI(question.id)} disabled={Boolean(questionAIBusyId)} aria-label="Dejar que la IA responda esta pregunta" title="Responder con IA">{aiBusy ? "…" : <><Icon name="sparkles" size={12} /><small>IA</small></>}</button>
@@ -222,17 +164,16 @@ export function LearningModal({ state, onAnswer, onSubmit, onContinue, onSkip, o
                   <div className="learning-question-heading">
                     {editing ? (
                       <div className="learning-question-inline-editor">
-                        <textarea value={questionDraft} onChange={(event) => setQuestionDraft(event.target.value)} rows={2} aria-label="Editar pregunta" />
+                        <DictatableTextarea value={questionDraft} onValueChange={setQuestionDraft} dictationLabel="Dictar pregunta" rows={2} aria-label="Editar pregunta" />
                         <span><button type="button" onClick={() => { setEditingQuestionId(null); setQuestionDraft(""); setAnswerDraft(""); }}>Cancelar</button><button type="button" onClick={saveQuestionEdit} disabled={!questionDraft.trim()}>Aplicar</button></span>
                       </div>
-                    ) : <span>{state.phase !== "feynman" && <i>{index + 1}</i>}{question.prompt || "Explica la idea principal con tus palabras"}</span>}
+                    ) : <span>{state.phase !== "feynman" && <i>{index + 1}</i>}<MathText text={question.prompt || "Explica la idea principal con tus palabras"} /></span>}
                     {!editing && <div className="learning-question-tools"><button type="button" onClick={() => onAnswerWithAI(question.id)} disabled={Boolean(questionAIBusyId)}><Icon name="sparkles" size={12} /> {aiBusy ? "Respondiendo…" : "Responder con IA"}</button><button type="button" onClick={() => beginQuestionEdit(question.id, question.prompt)}><Icon name="note" size={11} /> Editar</button></div>}
                   </div>
-                  <div className="learning-answer-input"><textarea value={state.answers[question.id] ?? ""} onChange={(event) => onAnswer(question.id, event.target.value)} rows={state.phase === "feynman" ? 10 : 3} placeholder={state.phase === "feynman" ? "Este capítulo explica que…" : "Escribe tu respuesta…"} /><button className={dictatingTarget === question.id ? "is-listening" : ""} type="button" onClick={() => dictateAnswer(question.id, state.answers[question.id] ?? "", (value) => onAnswer(question.id, value))} aria-label={dictatingTarget === question.id ? "Detener dictado de esta respuesta" : "Dictar esta respuesta"} title={dictatingTarget === question.id ? "Detener dictado" : "Dictar respuesta"}><Icon name="mic" size={14} /></button></div>
+                  <DictatableTextarea value={state.answers[question.id] ?? ""} onValueChange={(value) => onAnswer(question.id, value)} dictationLabel={state.phase === "feynman" ? "Dictar explicación" : "Dictar respuesta"} rows={state.phase === "feynman" ? 10 : 3} placeholder={state.phase === "feynman" ? "Este capítulo explica que…" : "Escribe tu respuesta…"} />
                 </div>
               );
             })}
-            {dictationError && <p className="learning-question-ai-error" role="alert">{dictationError}</p>}
             {questionAIError && <p className="learning-question-ai-error" role="alert">{questionAIError}</p>}
             <div className="learning-form-footer">
               <small>{answerIds.filter((id) => (state.answers[id] ?? "").trim()).length} de {answerIds.length} respuestas</small>

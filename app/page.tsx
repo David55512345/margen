@@ -17,13 +17,15 @@ import { assignShortcut, restoreShortcuts } from "./shortcut-bindings";
 import { NoteDraftEditor, NoteCard, NotesLibrary, StudyOverviewModal, StudyPanel, type AssistantChat, type NoteDraft, type StudyTab } from "./study-panel";
 import { FloatingNoteEditor, type FloatingNotePosition } from "./floating-note-editor";
 import { captureReaderViewport, restoreReaderViewport, sameReaderViewport, type ReaderViewportAnchor } from "./reader-viewport";
+import { prepareScrollLocations } from "./reader-scroll";
+import { captureTextAnchor, resolveAnnotationRange, noteMatchesHighlight, sameTextAnchor, type TextAnchor } from "./text-anchor";
 import { AnnotationDetailDialog, AnnotationOriginDialog, ConversionDialog } from "./annotation-tools";
 import { buildFeynmanQuestion, buildStudyQuestions, DEFAULT_STUDY_PREFERENCES, pendingStudyPhase, STUDY_DIFFICULTY_LABELS, studySubtopics, type StudyPreferences } from "./study-planner";
 import { normalizeReaderVoiceText, parseReadingChunkVoiceCommand, parseReadingParagraphVoiceCommand } from "./voice-commands";
 import { WhiteboardPage } from "./whiteboard-page";
 import { hydrateSyncedDocument, saveSyncedDocument, type DeviceSyncStatus } from "./device-sync";
 import { VaultPanel } from "./vault-panel";
-import { cachedVaultValues, getVaultServerStatus, getVaultStatus, hydrateVaultBook, initializeVault, openVaultEpub, registerVaultBook, saveVaultPreferences, saveVaultValues, setReaderPreference, subscribeVault, vaultFetch as fetch, vaultHasPendingWrites } from "./vault-store";
+import { cachedVaultValues, getVaultServerStatus, getVaultStatus, hydrateVaultBook, initializeVault, openVaultEpub, registerVaultBook, saveVaultPreferences, saveVaultValues, setReaderPreference, startAutomaticVaultCopy, subscribeVault, vaultFetch as fetch, vaultHasPendingWrites } from "./vault-store";
 import { isRecord } from "./vault-core";
 import type {
   AITask,
@@ -105,12 +107,14 @@ type SavedHighlight = {
   sectionIndex: number;
   quote: string;
   color: HighlightColor;
+  textAnchor?: TextAnchor | null;
 };
 
 type PendingHighlightSelection = {
   document: Document;
   sectionIndex: number;
   range: Range;
+  textAnchor?: TextAnchor | null;
 };
 
 type HighlightPointerAnchor = {
@@ -146,6 +150,7 @@ type NoteReference = {
   color: HighlightColor | null;
   anchorLabel: string;
   anchorCfi: string;
+  textAnchor?: TextAnchor | null;
   highlightId?: string | null;
   sectionIndex?: number;
 };
@@ -162,6 +167,7 @@ type AssistantFocus = {
   text: string;
   anchorLabel: string;
   anchorCfi: string;
+  textAnchor?: TextAnchor | null;
   source: "selection";
 };
 
@@ -577,57 +583,26 @@ function markSpeakingSentence(document: Document, cfi: string, sentence: string,
   }
 }
 
-function markExactQuote(document: Document, quote: string, color: HighlightColor, highlightId?: string) {
-  const normalizedQuote = quote.replace(/\s+/g, " ").trim();
-  if (!normalizedQuote) return false;
-
-  for (const block of readableElements(document)) {
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    const positions: Array<{ node: Text; offset: number }> = [];
-    let normalized = "";
-    let node = walker.nextNode() as Text | null;
-    let previousWhitespace = false;
-    while (node) {
-      for (let offset = 0; offset < node.data.length; offset += 1) {
-        const character = node.data[offset];
-        const whitespace = /\s/.test(character);
-        if (whitespace) {
-          if (!previousWhitespace && normalized.length > 0) {
-            normalized += " ";
-            positions.push({ node, offset });
-          }
-        } else {
-          normalized += character;
-          positions.push({ node, offset });
-        }
-        previousWhitespace = whitespace;
-      }
-      node = walker.nextNode() as Text | null;
-    }
-
-    const start = normalized.indexOf(normalizedQuote);
-    if (start < 0) continue;
-    const startPosition = positions[start];
-    const endPosition = positions[start + normalizedQuote.length - 1];
-    if (!startPosition || !endPosition) continue;
-
-    const range = document.createRange();
-    range.setStart(startPosition.node, startPosition.offset);
-    range.setEnd(endPosition.node, endPosition.offset + 1);
-    const mark = document.createElementNS(block.namespaceURI || "http://www.w3.org/1999/xhtml", "mark") as HTMLElement;
-    mark.setAttribute("class", `lector-highlight lector-highlight-${color}`);
-    mark.setAttribute("data-lector-quote", normalizedQuote);
-    mark.setAttribute("data-lector-highlight-color", color);
-    if (highlightId) mark.setAttribute("data-lector-highlight-id", highlightId);
-    try {
-      mark.appendChild(range.extractContents());
-      range.insertNode(mark);
-      return true;
-    } catch {
-      return false;
-    }
+function markExactQuote(document: Document, quote: string, color: HighlightColor, highlightId?: string, textAnchor?: TextAnchor | null) {
+  const normalizedQuote = comparableQuote(quote);
+  const range = resolveAnnotationRange(document, { quote: normalizedQuote, textAnchor });
+  if (!range) return false;
+  const startBlock = range.startContainer.parentElement?.closest("[data-lector-cfi]");
+  const endBlock = range.endContainer.parentElement?.closest("[data-lector-cfi]");
+  // Persisted highlights are per block. Never clone paragraph wrappers/CFIs.
+  if (startBlock !== endBlock) return false;
+  const mark = document.createElementNS(document.documentElement.namespaceURI || "http://www.w3.org/1999/xhtml", "mark") as HTMLElement;
+  mark.setAttribute("class", `lector-highlight lector-highlight-${color}`);
+  mark.setAttribute("data-lector-quote", normalizedQuote);
+  mark.setAttribute("data-lector-highlight-color", color);
+  if (highlightId) mark.setAttribute("data-lector-highlight-id", highlightId);
+  try {
+    mark.appendChild(range.extractContents());
+    range.insertNode(mark);
+    return true;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 function applyReaderModeToDocument(document: Document, mode: ReaderMode) {
@@ -918,12 +893,7 @@ function comparableQuote(value: string | null | undefined) {
 }
 
 function notesForHighlight(notes: ReaderNote[], highlight: SavedHighlight) {
-  const quote = comparableQuote(highlight.quote);
-  return notes.filter((note) => (
-    note.highlightId
-      ? note.highlightId === highlight.id
-      : note.sectionIndex === highlight.sectionIndex && comparableQuote(note.quote) === quote
-  ));
+  return notes.filter((note) => noteMatchesHighlight(note, highlight));
 }
 
 const NOTE_REFERENCE_HIGHLIGHT = "lector-note-references";
@@ -947,59 +917,7 @@ function setNamedTextHighlight(document: Document, name: string, ranges: Range[]
 }
 
 function noteReferenceRange(document: Document, note: ReaderNote) {
-  const quote = comparableQuote(note.quote);
-  if (!quote || !document.body) return null;
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-    acceptNode(candidate) {
-      const parent = (candidate as Text).parentElement;
-      return !parent || parent.closest("script, style, noscript, .lector-highlight-note-icon, .lector-note-reference-icon")
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  const positions: Array<{ node: Text; offset: number }> = [];
-  let normalized = "";
-  let previousWhitespace = false;
-  let node = walker.nextNode() as Text | null;
-  while (node) {
-    for (let offset = 0; offset < node.data.length; offset += 1) {
-      const character = node.data[offset];
-      const whitespace = /\s/.test(character);
-      if (whitespace) {
-        if (!previousWhitespace && normalized.length > 0) {
-          normalized += " ";
-          positions.push({ node, offset });
-        }
-      } else {
-        normalized += character;
-        positions.push({ node, offset });
-      }
-      previousWhitespace = whitespace;
-    }
-    node = walker.nextNode() as Text | null;
-  }
-
-  const anchor = note.anchorCfi
-    ? Array.from(document.querySelectorAll<HTMLElement>("[data-lector-cfi]"))
-      .find((candidate) => candidate.dataset.lectorCfi === note.anchorCfi)
-    : null;
-  const anchorIndex = anchor
-    ? positions.findIndex((position) => anchor.contains(position.node)
-      || Boolean(anchor.compareDocumentPosition(position.node) & Node.DOCUMENT_POSITION_FOLLOWING))
-    : 0;
-  let start = normalized.indexOf(quote, Math.max(0, anchorIndex));
-  if (start < 0) start = normalized.indexOf(quote);
-  const startPosition = positions[start];
-  const endPosition = positions[start + quote.length - 1];
-  if (start < 0 || !startPosition || !endPosition) return null;
-  const range = document.createRange();
-  try {
-    range.setStart(startPosition.node, startPosition.offset);
-    range.setEnd(endPosition.node, Math.min(endPosition.offset + 1, endPosition.node.data.length));
-  } catch {
-    return null;
-  }
-  return range.collapsed ? null : range;
+  return resolveAnnotationRange(document, note);
 }
 
 function clearNoteReferenceTarget(document: Document) {
@@ -1079,7 +997,6 @@ function syncHighlightNoteIndicators(
   const fallbackReferences: Array<{ range: Range; kind: ReaderNoteKind }> = [];
   notes.filter((note) => note.sectionIndex === sectionIndex
     && Boolean(note.quote)
-    && (!note.highlightId || !sectionHighlights.has(note.highlightId))
     && !notesAttachedToHighlights.has(note.id))
     .forEach((note) => {
       const range = noteReferenceRange(document, note);
@@ -1305,12 +1222,13 @@ export default function Home() {
   const [cloudBooks, setCloudBooks] = useState<SyncedBookSummary[]>([]);
 
   useEffect(() => {
+    const stopAutomaticCopy = startAutomaticVaultCopy();
     void initializeVault();
     const protectSave = (event: BeforeUnloadEvent) => {
       if (vaultHasPendingWrites()) { event.preventDefault(); event.returnValue = ""; }
     };
     window.addEventListener("beforeunload", protectSave);
-    return () => window.removeEventListener("beforeunload", protectSave);
+    return () => { stopAutomaticCopy(); window.removeEventListener("beforeunload", protectSave); };
   }, []);
 
   useEffect(() => {
@@ -1929,7 +1847,7 @@ export default function Home() {
       highlights
         .filter((highlight) => highlight.sectionIndex === contents.sectionIndex)
         .forEach((highlight) => {
-          markExactQuote(document, highlight.quote, highlight.color, highlight.id);
+          markExactQuote(document, highlight.quote, highlight.color, highlight.id, highlight.textAnchor);
         });
       syncHighlightNoteIndicators(document, contents.sectionIndex, notesRef.current, highlights);
     });
@@ -1941,6 +1859,21 @@ export default function Home() {
   }, []);
 
   const commitHighlights = useCallback((highlights: SavedHighlight[], syncVisible = false) => {
+    // Capture the rendered positions before controls are inserted or DOM marks
+    // are rebuilt. This also preserves precise positions after splitting marks.
+    if (!syncVisible) {
+      const anchors = new Map<string, TextAnchor>();
+      visibleContents().forEach(({ document }) => {
+        document.querySelectorAll<HTMLElement>("mark[data-lector-highlight-id]").forEach((mark) => {
+          const range = document.createRange();
+          range.selectNodeContents(mark);
+          const anchor = captureTextAnchor(document, range);
+          if (anchor) anchors.set(mark.dataset.lectorHighlightId!, anchor);
+        });
+      });
+      highlights = highlights.map((highlight) => anchors.has(highlight.id)
+        ? { ...highlight, textAnchor: anchors.get(highlight.id) } : highlight);
+    }
     highlightUndoRef.current.push(highlightsRef.current.map((highlight) => ({ ...highlight })));
     if (highlightUndoRef.current.length > 60) highlightUndoRef.current.shift();
     highlightRedoRef.current = [];
@@ -2026,24 +1959,43 @@ export default function Home() {
     setEditingHighlight(null);
   }, [dismissPendingHighlightSelection, visibleContents]);
 
-  const applyHighlight = useCallback((quote: string, color: HighlightColor, sectionIndex: number) => {
+  const applyHighlight = useCallback((quote: string, color: HighlightColor, sectionIndex: number, textAnchor?: TextAnchor | null) => {
     const normalizedQuote = quote.replace(/\s+/g, " ").trim();
-    const saved = highlightsRef.current.find((highlight) => highlight.sectionIndex === sectionIndex
-      && highlight.quote === normalizedQuote);
-    const id = saved?.id ?? createHighlightId();
-    let applied = false;
-    visibleContents().forEach((contents) => {
-      if (contents.sectionIndex === sectionIndex) {
-        applied = markExactQuote(contents.document, normalizedQuote, color, id) || applied;
+    for (const contents of visibleContents()) {
+      if (contents.sectionIndex !== sectionIndex) continue;
+      const range = resolveAnnotationRange(contents.document, { quote: normalizedQuote, textAnchor });
+      if (!range) continue;
+      const exactAnchor = captureTextAnchor(contents.document, range);
+      if (!exactAnchor) continue;
+      if (exactAnchor.start.cfi !== exactAnchor.end.cfi) {
+        const outcome = markSelectionWithSurgery(contents.document, range, color);
+        let next = [...highlightsRef.current];
+        for (const split of outcome.splits) {
+          next = next.flatMap((item) => item.id !== split.hostId ? [item]
+            : split.hostQuote ? [{ ...item, quote: split.hostQuote }] : []);
+        }
+        const additions = [...outcome.created, ...outcome.splits.flatMap((split) => split.segments)];
+        if (!additions.length) return false;
+        commitHighlights([...next, ...additions.map((segment) => ({ ...segment, sectionIndex }))]);
+        return true;
       }
-    });
-    if (applied) {
+      const saved = highlightsRef.current.find((highlight) => highlight.sectionIndex === sectionIndex
+        && sameTextAnchor(highlight.textAnchor, exactAnchor));
+      const id = saved?.id ?? createHighlightId();
+      const mark = Array.from(contents.document.querySelectorAll<HTMLElement>("mark[data-lector-highlight-id]"))
+        .find((candidate) => candidate.dataset.lectorHighlightId === id);
+      if (mark) {
+        HIGHLIGHT_COLORS.forEach((candidate) => mark.classList.remove(`lector-highlight-${candidate}`));
+        mark.classList.add(`lector-highlight-${color}`);
+        mark.dataset.lectorHighlightColor = color;
+      } else if (!markExactQuote(contents.document, normalizedQuote, color, id, exactAnchor)) continue;
       const next = saved
         ? highlightsRef.current.map((highlight) => highlight.id === saved.id ? { ...highlight, color } : highlight)
-        : [...highlightsRef.current, { id, sectionIndex, quote: normalizedQuote, color }];
+        : [...highlightsRef.current, { id, sectionIndex, quote: normalizedQuote, color, textAnchor: exactAnchor }];
       commitHighlights(next);
+      return true;
     }
-    return applied;
+    return false;
   }, [commitHighlights, visibleContents]);
 
   const applyAssistantSelectionHighlight = useCallback((chatId: string, focus: AssistantFocus, color: HighlightColor) => {
@@ -2088,7 +2040,7 @@ export default function Home() {
         return true;
       }
     }
-    return applyHighlight(focus.text, color, focus.sectionIndex);
+    return applyHighlight(focus.text, color, focus.sectionIndex, focus.textAnchor);
   }, [applyHighlight, commitHighlights, visibleContents]);
 
   /**
@@ -2116,6 +2068,11 @@ export default function Home() {
     const preserved = assistantFocusRangeRef.current.get(chatId);
     if (preserved && preserved.sectionIndex === focus.sectionIndex) {
       return { document: preserved.document, range: preserved.range.cloneRange() };
+    }
+    for (const contents of visibleContents()) {
+      if (contents.sectionIndex !== focus.sectionIndex || !focus.textAnchor) continue;
+      const range = resolveAnnotationRange(contents.document, { quote: focus.text, textAnchor: focus.textAnchor });
+      if (range) return { document: contents.document, range };
     }
     return null;
   }, [visibleContents]);
@@ -2199,6 +2156,7 @@ export default function Home() {
     back: string;
     anchorLabel?: string | null;
     anchorCfi?: string | null;
+    textAnchor?: TextAnchor | null;
     quote?: string | null;
     color?: HighlightColor | null;
     highlightId?: string | null;
@@ -2207,6 +2165,7 @@ export default function Home() {
     const details = bookDetailsRef.current;
     const chapter = values.chapter ?? chapterRef.current;
     if (!details || !chapter) throw new Error("No hay un capítulo activo para guardar la nota.");
+    if ((values.quote?.length ?? 0) > 8000) throw new Error("Selecciona un fragmento de hasta 8.000 caracteres para conservar su referencia exacta.");
     const focus = assistantFocusRef.current?.sectionIndex === chapter.sectionIndex
       ? assistantFocusRef.current
       : null;
@@ -2223,6 +2182,7 @@ export default function Home() {
         back: values.back,
         anchorLabel: values.anchorLabel ?? focus?.anchorLabel ?? chapter.title,
         anchorCfi: values.anchorCfi ?? focus?.anchorCfi ?? focus?.cfi ?? relocatedCfiRef.current,
+        textAnchor: values.textAnchor ?? null,
         quote: values.quote ?? null,
         color: values.color ?? null,
         highlightId: values.highlightId ?? null,
@@ -2288,7 +2248,7 @@ export default function Home() {
     const selection = selectionForDocument(document);
     if (!selection || selection.isCollapsed || selection.rangeCount < 1) return false;
     const range = selection.getRangeAt(0).cloneRange();
-    pendingHighlightSelectionRef.current = { document, sectionIndex, range };
+    pendingHighlightSelectionRef.current = { document, sectionIndex, range, textAnchor: captureTextAnchor(document, range) };
     setHasPendingHighlightSelection(true);
     if (showPopover) showPendingHighlightPalette(pointerAnchor);
     return true;
@@ -2371,6 +2331,7 @@ export default function Home() {
       color: highlight.color,
       ...anchor,
       anchorCfi: fallbackCfi,
+      textAnchor: highlight.textAnchor,
     };
     if (pointerAnchor) placeHighlightPalette(pointerAnchor.clientX, pointerAnchor.clientY, sourceDocument, true);
   }, [placeHighlightPalette]);
@@ -2481,6 +2442,7 @@ export default function Home() {
       text: selectedText,
       ...anchor,
       anchorCfi: target.dataset.lectorCfi,
+      textAnchor: pending.textAnchor ?? captureTextAnchor(pending.document, pending.range),
       source: "selection",
     });
     if (openPanel) {
@@ -2506,7 +2468,7 @@ export default function Home() {
     const chatId = activeAssistantChatIdRef.current;
     assistantFocusRangeRef.current.delete(chatId);
     assistantFocusHighlightIdRef.current.set(chatId, highlightId);
-    captureAssistantFocusRef.current({ sectionIndex, cfi, text: saved.quote, ...anchor, anchorCfi: cfi, source: "selection" });
+    captureAssistantFocusRef.current({ sectionIndex, cfi, text: saved.quote, ...anchor, anchorCfi: cfi, textAnchor: saved.textAnchor, source: "selection" });
     if (openPanel) {
       setStudyPanelTab("assistant");
       setStudyPanelOpen(true);
@@ -2634,6 +2596,7 @@ export default function Home() {
           highlightId: linkedHighlight?.id ?? null,
           anchorLabel: focus?.anchorLabel ?? null,
           anchorCfi: focus?.cfi ?? focus?.anchorCfi ?? null,
+          textAnchor: focus?.textAnchor ?? null,
         });
         updateAssistantChats((current) => current.map((candidate) => candidate.id === chatId
           ? { ...candidate, messages: candidate.messages.map((message) => message.id === assistantMessageId ? { ...message, savedNoteId: savedNote.id } : message) }
@@ -3479,7 +3442,7 @@ export default function Home() {
       .forEach((highlight) => {
         const exists = Array.from(document.querySelectorAll<HTMLElement>("mark[data-lector-quote]"))
           .some((mark) => mark.dataset.lectorHighlightId === highlight.id);
-        if (!exists) markExactQuote(document, highlight.quote, highlight.color, highlight.id);
+        if (!exists) markExactQuote(document, highlight.quote, highlight.color, highlight.id, highlight.textAnchor);
       });
     syncHighlightNoteIndicators(document, contents.sectionIndex, notesRef.current, highlightsRef.current);
 
@@ -3904,6 +3867,8 @@ export default function Home() {
       rendition.themes.select(`lector-${readerThemeRef.current}`);
       rendition.themes.fontSize(`${fontPercentRef.current}%`);
 
+      const chapterContexts = new Map<number, Promise<ChapterContext>>();
+
       rendition.on("relocated", (location: Location) => {
         relocatedCfiRef.current = location.start.cfi;
         currentSectionIndexRef.current = location.start.index;
@@ -3938,17 +3903,24 @@ export default function Home() {
           }).catch(() => undefined);
         }, 700);
 
-        void loadSectionParagraphs(sectionIndex).then(async (paragraphs) => {
-          const text = paragraphs.map((paragraph) => paragraph.text).join("\n\n");
-          const chapter: ChapterContext = {
-            key: `${details.key}:chapter-${sectionIndex}`,
-            id: `section-${sectionIndex}`,
-            sectionIndex,
-            title: chapterTitlesRef.current.get(sectionIndex) || paragraphs[0]?.text.slice(0, 90) || `Sección ${sectionIndex + 1}`,
-            text,
-            contentHash: await sha256(text),
-          };
-          if (bookDetailsRef.current?.id !== details.id || (chapterRef.current?.key === chapter.key && chapterRef.current.contentHash === chapter.contentHash)) return;
+        if (chapterRef.current?.sectionIndex === sectionIndex) return;
+        let context = chapterContexts.get(sectionIndex);
+        if (!context) {
+          context = loadSectionParagraphs(sectionIndex).then(async (paragraphs): Promise<ChapterContext> => {
+            const text = paragraphs.map((paragraph) => paragraph.text).join("\n\n");
+            return {
+              key: `${details.key}:chapter-${sectionIndex}`,
+              id: `section-${sectionIndex}`,
+              sectionIndex,
+              title: chapterTitlesRef.current.get(sectionIndex) || paragraphs[0]?.text.slice(0, 90) || `Sección ${sectionIndex + 1}`,
+              text,
+              contentHash: await sha256(text),
+            };
+          });
+          chapterContexts.set(sectionIndex, context);
+        }
+        void context.then((chapter) => {
+          if (renditionRef.current !== rendition || bookDetailsRef.current?.id !== details.id || currentSectionIndexRef.current !== sectionIndex || chapterRef.current?.key === chapter.key) return;
           clearAssistantFocus();
           chapterRef.current = chapter;
           setCurrentChapter(chapter);
@@ -3962,7 +3934,7 @@ export default function Home() {
             setLearningStatus(saved);
             if (studyModeRef.current && !saved.pretest) void beginLearningPhase("pretest", chapter);
           }
-        });
+        }).catch(() => { chapterContexts.delete(sectionIndex); });
       });
 
       rendition.on("rendered", () => {
@@ -3979,6 +3951,7 @@ export default function Home() {
         || spineSections.find((section) => Boolean(section.href))?.href
         || "";
       const initialTarget = savedCfi || fallbackTarget;
+      await prepareScrollLocations(rendition);
       try {
         await rendition.display(initialTarget || undefined);
       } catch (displayError) {
@@ -4162,6 +4135,7 @@ export default function Home() {
       await rendition.display(note.anchorCfi);
       if (noteReferenceFocusTimerRef.current) clearTimeout(noteReferenceFocusTimerRef.current);
       setFocusedNoteReferenceId(note.id);
+      let located = false;
       for (const delay of [0, 80, 180]) {
         if (delay) await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
         const contents = visibleContents().find((candidate) => note.sectionIndex === null
@@ -4171,8 +4145,10 @@ export default function Home() {
         const target = focusNoteReferenceVisual(contents.document, note);
         if (!target) continue;
         target.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+        located = true;
         break;
       }
+      if (!located && note.quote) setErrorMessage("La nota está guardada, pero su referencia antigua no permite identificar una aparición única del texto.");
       noteReferenceFocusTimerRef.current = window.setTimeout(() => {
         noteReferenceFocusTimerRef.current = null;
         setFocusedNoteReferenceId((current) => current === note.id ? null : current);
@@ -4614,6 +4590,10 @@ export default function Home() {
     const pending = pendingHighlightSelectionRef.current;
     if (!pending) return;
     const quote = pending.range.toString().replace(/\s+/g, " ").trim();
+    if (quote.length > 8000) {
+      setErrorMessage("Selecciona un fragmento de hasta 8.000 caracteres para conservar su referencia exacta.");
+      return;
+    }
     const startNode = pending.range.startContainer;
     const startElement = startNode.nodeType === Node.ELEMENT_NODE ? startNode as Element : startNode.parentElement;
     const target = startElement?.closest<HTMLElement>("[data-lector-cfi]") ?? null;
@@ -4632,6 +4612,7 @@ export default function Home() {
       color: null,
       anchorLabel: anchor.anchorLabel,
       anchorCfi: target.dataset.lectorCfi,
+      textAnchor: pending.textAnchor ?? captureTextAnchor(pending.document, pending.range),
       highlightId: null,
       sectionIndex: pending.sectionIndex,
     };
@@ -4652,6 +4633,7 @@ export default function Home() {
     const reference: NoteReference = {
       quote: note.quote ?? "", color: note.color, anchorLabel: note.anchorLabel || note.chapterTitle,
       anchorCfi: note.anchorCfi ?? "", highlightId: note.highlightId, sectionIndex: note.sectionIndex ?? undefined,
+      textAnchor: note.textAnchor,
     };
     startNoteDraft("comment", reference, true);
     setNoteDraftEditingId(note.id);
@@ -4723,6 +4705,7 @@ export default function Home() {
           kind: noteDraft.kind, front, back, chapter,
           anchorLabel: noteDraftReference?.anchorLabel ?? chapter?.title,
           anchorCfi: noteDraftReference?.anchorCfi ?? relocatedCfiRef.current,
+          textAnchor: noteDraftReference?.textAnchor,
           quote: noteDraftReference?.quote, color: noteDraftReference?.color,
           highlightId: noteDraftReference?.highlightId,
         });
@@ -4918,14 +4901,19 @@ export default function Home() {
         if (!chapterText) continue;
         const chapterDocument = new DOMParser().parseFromString(chapterText, "application/xhtml+xml");
         if (chapterDocument.querySelector("parsererror")) continue;
+        const section = bookRef.current?.spine.get(sectionIndex);
+        if (section) readableElements(chapterDocument).forEach((element) => {
+          element.dataset.lectorCfi = section.cfiFromElement(element);
+        });
 
         highlights.forEach((highlight) => {
-          if (!markExactQuote(chapterDocument, highlight.quote, highlight.color, highlight.id)) return;
+          if (!markExactQuote(chapterDocument, highlight.quote, highlight.color, highlight.id, highlight.textAnchor)) return;
           const mark = Array.from(chapterDocument.querySelectorAll("mark[data-lector-highlight-id]"))
             .find((candidate) => candidate.getAttribute("data-lector-highlight-id") === highlight.id);
           mark?.setAttribute("style", `background-color:${EXPORTED_HIGHLIGHT_COLORS[highlight.color]};color:inherit;padding:0.04em 0.02em;border-radius:0.12em;`);
           embeddedCount += 1;
         });
+        chapterDocument.querySelectorAll<HTMLElement>("[data-lector-cfi]").forEach((element) => delete element.dataset.lectorCfi);
         zip.file(archivePath, new XMLSerializer().serializeToString(chapterDocument));
       }
 
@@ -5787,6 +5775,7 @@ export default function Home() {
                       <span>Velocidad</span>
                       <input
                         type="range"
+                        aria-orientation="vertical"
                         min="0.5"
                         max="2"
                         step="0.05"
@@ -5852,7 +5841,7 @@ export default function Home() {
                     ><Icon name="volume" size={15} /></button>
                     <label className="audio-volume-control" title="Volumen de la voz" style={{ "--slider-fill": `${Math.round(speechVolume * 100)}%` } as React.CSSProperties}>
                       <span>Volumen</span>
-                      <input type="range" min="0" max="1" step="0.05" value={speechVolume} onChange={(event) => setSpeechVolumeFromControl(Number(event.target.value))} aria-label={`Volumen de lectura ${Math.round(speechVolume * 100)} por ciento`} />
+                      <input type="range" aria-orientation="vertical" min="0" max="1" step="0.05" value={speechVolume} onChange={(event) => setSpeechVolumeFromControl(Number(event.target.value))} aria-label={`Volumen de lectura ${Math.round(speechVolume * 100)} por ciento`} />
                       <output>{Math.round(speechVolume * 100)}%</output>
                     </label>
                   </div>

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import "katex/dist/katex.min.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,7 +16,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_SITE_URL
-      ?? "http://127.0.0.1:3000",
+      ?? "https://margen-lector-epub.fresh-aphid-3082.chatgpt.site",
   ),
   title: "Margen — lectura inteligente",
   description: "Lee, escucha, anota y estudia tus libros en un solo espacio privado.",

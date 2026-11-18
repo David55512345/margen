@@ -1,6 +1,9 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./icons";
+import { APIErrorMessage } from "./api-error";
+import { MathText, MathPreview } from "./math-text";
+import { DictatableTextarea } from "./dictatable-textarea";
 import { AnnotationActions, type AnnotationActionsProps } from "./annotation-tools";
 import type { AssistantResponse, FlashcardAIAction, FlashcardAIAssistant, ReaderNote, ReaderNoteKind } from "./study-contract";
 import { STUDY_DIFFICULTY_LABELS, type StudyPreferences } from "./study-planner";
@@ -89,8 +92,8 @@ export function NoteDraftEditor(props: NoteDraftEditorProps) {
   return (
     <article className={`note-draft note-draft-${props.noteDraft.kind}`}>
       <header><div><strong>{props.editing ? "Editar nota" : props.noteDraft.kind === "comment" ? "Nueva nota" : "Nueva flashcard"}</strong><span>{props.noteDraft.referenceLabel ? `Vinculada a: ${props.noteDraft.referenceLabel}` : "No se creará nada hasta que lo guardes."}</span></div><button type="button" onClick={props.onCancelNoteDraft} aria-label="Cerrar editor de nota" disabled={props.noteDraftBusy}><Icon name="close" size={13} /></button></header>
-      {props.noteDraft.kind === "flashcard" && <label>Pregunta<textarea value={props.noteDraft.front} onChange={(event) => props.onChangeNoteDraft({ ...props.noteDraft!, front: event.target.value })} rows={2} placeholder="Escribe la pregunta…" /></label>}
-      <label>{props.noteDraft.kind === "comment" ? "Nota" : "Respuesta"}<textarea disabled={props.noteDraftAIBusy || props.noteDraftBusy} value={props.noteDraft.back} onChange={(event) => props.onChangeNoteDraft({ ...props.noteDraft!, back: event.target.value })} rows={props.noteDraft.kind === "comment" ? 6 : 4} placeholder={props.noteDraft.kind === "comment" ? "Escribe aquí tu nota…" : "Escribe la respuesta…"} /></label>
+      {props.noteDraft.kind === "flashcard" && <label htmlFor="note-draft-front">Pregunta<DictatableTextarea id="note-draft-front" value={props.noteDraft.front} onValueChange={(front) => props.onChangeNoteDraft({ ...props.noteDraft, front })} dictationLabel="Dictar pregunta" disabled={props.noteDraftAIBusy || props.noteDraftBusy} rows={2} placeholder="Escribe la pregunta…" /></label>}
+      <label htmlFor="note-draft-back">{props.noteDraft.kind === "comment" ? "Nota" : "Respuesta"}<DictatableTextarea id="note-draft-back" disabled={props.noteDraftAIBusy || props.noteDraftBusy} value={props.noteDraft.back} onValueChange={(back) => props.onChangeNoteDraft({ ...props.noteDraft, back })} dictationLabel={props.noteDraft.kind === "comment" ? "Dictar nota" : "Dictar respuesta"} rows={props.noteDraft.kind === "comment" ? 6 : 4} placeholder={props.noteDraft.kind === "comment" ? "Escribe aquí tu nota…" : "Escribe la respuesta…"} /></label>
       {props.noteDraft.referenceLabel && (
         <div className="note-draft-ai-tools">
           <div>
@@ -112,7 +115,7 @@ export function NoteDraftEditor(props: NoteDraftEditorProps) {
         </div>
       )}
       {props.noteDraftAIBusy && <div className="note-draft-ai-status" role="status"><i /><span><strong>{props.noteDraft.kind === "comment" ? "Redactando nota con IA…" : "Preparando flashcard con IA…"}</strong><small>{props.noteDraft.kind === "comment" ? "Sintetizando el fragmento seleccionado." : "Usando el fragmento seleccionado como referencia."}</small></span></div>}
-      {props.noteDraftError && <p className="note-draft-error">{props.noteDraftError}</p>}
+      {props.noteDraftError && <APIErrorMessage message={props.noteDraftError} />}
       <div className="note-draft-actions"><button type="button" onClick={props.onCancelNoteDraft} disabled={props.noteDraftBusy}>Cancelar</button><button type="button" onClick={props.onSaveNoteDraft} disabled={props.noteDraftBusy || props.noteDraftAIBusy || !props.noteDraft.back.trim() || (props.noteDraft.kind === "flashcard" && !props.noteDraft.front.trim())}>{props.noteDraftBusy ? "Guardando…" : props.noteDraftAIBusy ? "Preparando…" : props.noteDraft.kind === "comment" ? "Guardar nota" : "Guardar flashcard"}</button></div>
     </article>
   );
@@ -149,6 +152,7 @@ function AssistantCreatedNote({ note, savedNote, onSave, onAssistFlashcard, onCo
   const [saving, setSaving] = useState(false);
   const [aiBusy, setAIBusy] = useState<FlashcardAIAction | null>(null);
   const [error, setError] = useState("");
+  const fieldId = useId();
 
   const assist = async (action: FlashcardAIAction) => {
     if (note.kind !== "flashcard" || !front.trim() || aiBusy || saving) return;
@@ -187,16 +191,16 @@ function AssistantCreatedNote({ note, savedNote, onSave, onAssistFlashcard, onCo
       </div>
       {editing ? (
         <div className="assistant-created-note-editor">
-          {note.kind === "flashcard" && <label>Pregunta<textarea value={front} onChange={(event) => setFront(event.target.value)} rows={2} /></label>}
-          <label>{note.kind === "comment" ? "Nota" : "Respuesta"}<textarea value={back} onChange={(event) => setBack(event.target.value)} rows={3} /></label>
+          {note.kind === "flashcard" && <label htmlFor={`${fieldId}-front`}>Pregunta<DictatableTextarea id={`${fieldId}-front`} value={front} onValueChange={setFront} dictationLabel="Dictar pregunta" rows={2} /></label>}
+          <label htmlFor={`${fieldId}-back`}>{note.kind === "comment" ? "Nota" : "Respuesta"}<DictatableTextarea id={`${fieldId}-back`} value={back} onValueChange={setBack} dictationLabel={note.kind === "comment" ? "Dictar nota" : "Dictar respuesta"} rows={3} /></label>
           {note.kind === "flashcard" && <div className="flashcard-ai-tools compact"><span><Icon name="sparkles" size={12} /> Ayuda de IA</span><div><button type="button" onClick={() => void assist("answer")} disabled={Boolean(aiBusy)}>{aiBusy === "answer" ? "Respondiendo…" : "Responder pregunta"}</button><button type="button" onClick={() => void assist("rewrite")} disabled={Boolean(aiBusy)}>{aiBusy === "rewrite" ? "Reformulando…" : "Reformular respuesta"}</button></div></div>}
-          {error && <p className="note-draft-error">{error}</p>}
+          {error && <APIErrorMessage message={error} />}
           <footer><button type="button" onClick={() => { setFront(note.front); setBack(note.back); setEditing(false); }}>Cancelar</button><button type="button" onClick={() => void save()} disabled={saving || Boolean(aiBusy) || !back.trim() || (note.kind === "flashcard" && !front.trim())}>{saving ? "Guardando…" : "Guardar"}</button></footer>
         </div>
       ) : note.kind === "comment" ? (
-        <p>{back}</p>
+        <p><MathText text={back} /></p>
       ) : (
-        <><strong>{front}</strong><span>{back}</span></>
+        <><strong><MathText text={front} /></strong><span><MathText text={back} /></span></>
       )}
       {!editing && <i>Guardada automáticamente en {note.kind === "comment" ? "Notas" : "Flashcards"}</i>}
       {!editing && savedNote && <AnnotationActions note={savedNote} onConvert={onConvert} onShowOrigin={onShowOrigin} />}
@@ -292,16 +296,16 @@ export function NoteCard({ note, onSave, onAssistFlashcard, onDelete, onOpenRefe
       )}
       {editing ? (
         <>
-          {!isComment && <label>Pregunta<textarea value={front} onChange={(event) => setFront(event.target.value)} rows={2} /></label>}
-          <label>{isComment ? "Nota" : "Respuesta"}<textarea ref={noteInputRef} value={back} onChange={(event) => setBack(event.target.value)} rows={isComment ? 6 : 4} /></label>
+          {!isComment && <label htmlFor={`note-${note.id}-front`}>Pregunta<DictatableTextarea id={`note-${note.id}-front`} value={front} onValueChange={setFront} dictationLabel="Dictar pregunta" rows={2} /></label>}
+          <label htmlFor={`note-${note.id}-back`}>{isComment ? "Nota" : "Respuesta"}<DictatableTextarea id={`note-${note.id}-back`} ref={noteInputRef} value={back} onValueChange={setBack} dictationLabel={isComment ? "Dictar nota" : "Dictar respuesta"} rows={isComment ? 6 : 4} /></label>
           {!isComment && <div className="flashcard-ai-tools compact"><span><Icon name="sparkles" size={12} /> Ayuda de IA</span><div><button type="button" onClick={() => void assist("answer")} disabled={Boolean(aiBusy)}>{aiBusy === "answer" ? "Respondiendo…" : "Responder pregunta"}</button><button type="button" onClick={() => void assist("rewrite")} disabled={Boolean(aiBusy)}>{aiBusy === "rewrite" ? "Reformulando…" : "Reformular respuesta"}</button></div></div>}
-          {error && <p className="note-draft-error">{error}</p>}
+          {error && <APIErrorMessage message={error} />}
           <div className="note-edit-actions"><button type="button" onClick={() => { setEditing(false); onEditComplete(note.id); }}>Cancelar</button><button type="button" onClick={() => void save()} disabled={saving || Boolean(aiBusy) || !back.trim() || (!isComment && !front.trim())}>{saving ? "Guardando…" : "Guardar"}</button></div>
         </>
       ) : isComment ? (
-        <p className="note-sticky-text">{note.back}</p>
+        <p className="note-sticky-text"><MathText text={note.back} /></p>
       ) : (
-        <div className="flashcard-preview"><strong>{note.front}</strong><span>{note.back}</span></div>
+        <div className="flashcard-preview"><strong><MathText text={note.front} /></strong><span><MathText text={note.back} /></span></div>
       )}
       {note.quote && note.anchorCfi ? (
         <button className="note-reference-quote" type="button" onClick={() => onOpenReference(note)} title="Volver al fragmento exacto en el libro">
@@ -499,11 +503,11 @@ export function StudyPanel(props: StudyPanelProps) {
           <div className="assistant-conversation" aria-live="polite" ref={conversationRef}>
             {activeChat?.messages.map((message) => message.role === "user" ? (
               <div className="assistant-message assistant-message-user" key={message.id}>
-                <small>Tú</small><p>{message.text}</p>
+                <small>Tú</small><p><MathText text={message.text} /></p>
                 <button className="assistant-save-comment" type="button" onClick={() => props.onSaveChatMessageAsComment(message.text, "user")} title="Guardar este mensaje como nota"><Icon name="note" size={12} /> Guardar</button>
               </div>
             ) : message.role === "error" ? (
-              <div className="assistant-message assistant-message-error" key={message.id}><p className="assistant-error">{message.text}</p></div>
+              <div className="assistant-message assistant-message-error" key={message.id}><APIErrorMessage message={message.text} className="assistant-error" /></div>
             ) : message.response ? (
               <article className="assistant-message assistant-message-ai" key={message.id}>
                 <div className="assistant-result-meta">
@@ -513,11 +517,11 @@ export function StudyPanel(props: StudyPanelProps) {
                 {message.response.provider === "local" && (
                   <div className="local-model-warning"><strong>Respuesta básica</strong><span>No hay un LLM conectado; esta respuesta usa reglas locales y puede ser limitada.</span></div>
                 )}
-                <p>{message.response.message}</p>
+                <p><MathText text={message.response.message} /></p>
                 {message.response.note && <AssistantCreatedNote note={message.response.note} savedNote={message.savedNoteId ? props.notes.find((note) => note.id === message.savedNoteId) ?? null : null} onSave={props.onSaveNote} onAssistFlashcard={props.onAssistFlashcard} onConvert={props.onConvert} onShowOrigin={props.onShowOrigin} />}
                 {message.response.highlight && <blockquote>“{message.response.highlight.quote}”</blockquote>}
                 {message.response.evaluation && (
-                  <div className="mini-score"><strong>{message.response.evaluation.score}</strong><span>/100<br />{message.response.evaluation.feedback}</span></div>
+                  <div className="mini-score"><strong>{message.response.evaluation.score}</strong><span>/100<br /><MathText text={message.response.evaluation.feedback} /></span></div>
                 )}
                 <div className="assistant-message-actions">
                   {message.response.action !== "crear_nota" && (
@@ -548,7 +552,7 @@ export function StudyPanel(props: StudyPanelProps) {
             {props.assistantBusy ? (
               <div className="assistant-message assistant-thinking"><i /><i /><i /><span>Preparando el contexto necesario…</span></div>
             ) : props.assistantError ? (
-              <div className="assistant-message assistant-message-error"><p className="assistant-error">{props.assistantError}</p></div>
+              <div className="assistant-message assistant-message-error"><APIErrorMessage message={props.assistantError} className="assistant-error" /></div>
             ) : !activeChat?.messages.length ? (
               <div className={`assistant-welcome ${props.assistantFocus ? "has-reference" : ""}`}>
                 <span><Icon name={props.assistantFocus ? "check" : "sparkles"} size={16} /></span>
@@ -561,6 +565,7 @@ export function StudyPanel(props: StudyPanelProps) {
           </div>
           <div className="assistant-compose">
             <textarea ref={assistantInputRef} value={props.assistantDraft} onChange={(event) => props.onAssistantDraftChange(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} placeholder="Escribe una pregunta sobre el foco…" rows={3} />
+            <MathPreview text={props.assistantDraft} />
             <div className="assistant-compose-actions">
               <button
                 className={`assistant-compose-mic ${props.assistantDictating ? "is-listening" : ""}`}

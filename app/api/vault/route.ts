@@ -4,6 +4,7 @@ import { learningProgress, readerNotes, readerPositions, syncedDocuments, userLe
 import { getBookMemory, getChapterMemories } from "../../ai/repository";
 import { isRecord, remapNoteReferences, validBookData } from "../../vault-core";
 import { remapAnnotationOrigin, validAnnotationOrigin } from "../../annotation-conversion";
+import { readTextAnchor } from "../../text-anchor";
 
 const HEADERS = { "Cache-Control": "private, no-store" };
 const SCOPES = ["highlights", "whiteboard", "review", "chats"];
@@ -11,6 +12,12 @@ const clean = (value: unknown, max: number) => typeof value === "string" ? value
 const date = (value: unknown) => {
   const input = clean(value, 40);
   return Number.isFinite(Date.parse(input)) ? new Date(Math.min(Date.parse(input), Date.now())).toISOString() : new Date().toISOString();
+};
+const hasPortableContent = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.length > 0;
+  if (isRecord(value)) return Object.values(value).some(hasPortableContent);
+  if (typeof value === "string") return value.trim().length > 0;
+  return value !== null && value !== undefined && value !== false;
 };
 const withoutOwner = <T extends { ownerKey: string }>(row: T) => {
   const { ownerKey: _, ...safe } = row;
@@ -79,6 +86,7 @@ export async function POST(request: Request) {
       ownerKey: owner, bookKey: book.key, bookTitle: book.title, chapterKey, chapterTitle: clean(row.chapterTitle, 500), kind,
       front: clean(row.front, 8000), back: clean(row.back, 24000), anchorLabel: clean(row.anchorLabel, 500) || null,
       anchorCfi: clean(row.anchorCfi, 2000) || null, quote: clean(row.quote, 8000) || null,
+      textAnchor: readTextAnchor(row.textAnchor) ?? (row.textAnchor == null ? existing?.textAnchor : null) ?? null,
       color: clean(row.color, 20) || null, highlightId: clean(row.highlightId, 200) || null,
       sectionIndex: Number.isSafeInteger(row.sectionIndex) ? Number(row.sectionIndex) : null,
       createdAt, updatedAt: date(row.updatedAt),
@@ -121,8 +129,13 @@ export async function POST(request: Request) {
     if (values[scope] === undefined) continue;
     const updatedAt = date(data.savedAt);
     const existing = documents.find((item) => item.scope === scope);
-    if (existing && existing.updatedAt >= updatedAt) continue;
-    const payload = JSON.stringify(remapNoteReferences(values[scope], ids, scope));
+    const recovered = remapNoteReferences(values[scope], ids, scope);
+    let existingValue: unknown = null;
+    try { existingValue = existing ? JSON.parse(existing.payload) as unknown : null; } catch { existingValue = null; }
+    // A folder recovery must be able to replace a newer empty autosave. This is
+    // the exact failure mode that previously hid a valid backup after migration.
+    if (existing && existing.updatedAt >= updatedAt && (hasPortableContent(existingValue) || !hasPortableContent(recovered))) continue;
+    const payload = JSON.stringify(recovered);
     await db.insert(syncedDocuments).values({ ownerKey: owner, bookKey: book.key, scope, payload, updatedAt }).onConflictDoUpdate({ target: [syncedDocuments.ownerKey, syncedDocuments.bookKey, syncedDocuments.scope], set: { payload, updatedAt, revision: (existing?.revision ?? 0) + 1 } });
   }
   if (isRecord(values.position)) {

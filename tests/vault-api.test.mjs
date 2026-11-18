@@ -23,6 +23,7 @@ test("folder recovery is authenticated, owner-scoped, retryable and preserves ne
       .replace('import { getBookMemory, getChapterMemories } from "../../ai/repository";', 'const getBookMemory = async () => null; const getChapterMemories = async () => [];')
       .replace('from "../../vault-core"', `from "${new URL("../app/vault-core.ts", import.meta.url).href}"`)
       .replace('from "../../annotation-conversion"', `from "${new URL("../app/annotation-conversion.ts", import.meta.url).href}"`)
+      .replace('from "../../text-anchor"', `from "${new URL("../app/text-anchor.ts", import.meta.url).href}"`)
       .replace('from "drizzle-orm"', `from "${import.meta.resolve("drizzle-orm")}"`);
     const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
     const route = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
@@ -37,6 +38,8 @@ test("folder recovery is authenticated, owner-scoped, retryable and preserves ne
       position: { sectionIndex: 4, maxReadSectionIndex: 5, percent: 25, cfi: "test-cfi", updatedAt: when },
     } };
     const post = (owner, payload = data) => route.POST(new Request("http://localhost/api/vault", { method: "POST", headers: { "Content-Type": "application/json", ...(owner ? { "oai-authenticated-user-id": owner } : {}) }, body: JSON.stringify(payload) }));
+    const textAnchor = { version: 1, start: { cfi: "epubcfi(/6/2!/4/2)", offset: 300 }, end: { cfi: "epubcfi(/6/2!/4/2)", offset: 311 } };
+    data.values.notes[0].textAnchor = textAnchor;
     const get = (owner) => route.GET(new Request(`http://localhost/api/vault?bookId=${id}&bookKey=${book.key}`, { headers: owner ? { "oai-authenticated-user-id": owner } : {} }));
     assert.equal((await post(null)).status, 401);
     assert.equal((await get(null)).status, 401);
@@ -48,6 +51,12 @@ test("folder recovery is authenticated, owner-scoped, retryable and preserves ne
     assert.equal((await post("owner-a")).status, 200);
     assert.equal(sqlite.prepare("SELECT count(*) AS total FROM reader_notes").get().total, 1);
     const saved = await (await get("owner-a")).json();
+    assert.deepEqual(saved.values.notes[0].textAnchor, textAnchor);
+    const legacy = structuredClone(data);
+    delete legacy.values.notes[0].textAnchor;
+    legacy.values.notes[0].updatedAt = "2025-02-01T00:00:00.000Z";
+    await post("owner-a", legacy);
+    assert.deepEqual((await (await get("owner-a")).json()).values.notes[0].textAnchor, textAnchor);
     assert.equal(saved.values.notes[0].back, "Respuesta original");
     assert.equal(saved.values.notes[0].ownerKey, undefined);
     assert.equal(saved.values.review[map[987]].reviews, 4);
@@ -60,6 +69,15 @@ test("folder recovery is authenticated, owner-scoped, retryable and preserves ne
     sqlite.prepare("UPDATE reader_notes SET back = ?, updated_at = ? WHERE owner_key = ?").run("Edición más reciente", "2026-01-01T00:00:00.000Z", "owner-a");
     await post("owner-a");
     assert.equal((await (await get("owner-a")).json()).values.notes[0].back, "Edición más reciente");
+    const newerEmpty = structuredClone(data);
+    newerEmpty.savedAt = "2026-02-02T00:00:00.000Z";
+    newerEmpty.values.highlights = [];
+    assert.equal((await post("owner-a", newerEmpty)).status, 200);
+    const olderBackup = structuredClone(data);
+    olderBackup.savedAt = "2026-02-01T00:00:00.000Z";
+    olderBackup.values.highlights = [{ id: "highlight-1", cfiRange: "epubcfi(/6/2!/4/2/2,:0,/4/2/2,:8)", text: "Recovered text", color: "yellow" }];
+    assert.equal((await post("owner-a", olderBackup)).status, 200);
+    assert.deepEqual((await (await get("owner-a")).json()).values.highlights, olderBackup.values.highlights);
     const invalid = structuredClone(data); invalid.values.notes[0].bookKey = "foreign-book";
     assert.equal((await post("owner-b", invalid)).status, 400);
     assert.equal((await (await get("owner-b")).json()).values.notes.length, 0);

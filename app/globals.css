@@ -258,26 +258,11 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .audio-now strong { color: var(--ink); font-size: 12px; font-weight: 600; }
 .audio-now small { margin-top: 2px; color: var(--muted); font-size: 11px; }
 .audio-transport { min-height: 66px; display: flex; align-items: center; justify-content: center; gap: 3px; }
-/*
- * Velocidad con el mismo gesto que el volumen: el multiplicador queda fijo y la
- * barra se despliega desde él animando el ancho, fuera del flujo para no empujar
- * el transporte. Sale justo encima —solapando 4px el disparador, sin hueco que
- * cruzar— para no taparle los botones de reproducción.
- */
+/* Ambos controles se abren hacia arriba, fuera del flujo del reproductor. */
 .audio-rate-popover { position: relative; flex: 0 0 auto; display: flex; align-items: center; }
 .audio-rate-trigger { position: relative; z-index: 1; flex: 0 0 auto; min-width: 40px; height: 30px; display: grid; place-items: center; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--cream); color: var(--ink); font: 600 11px/1 var(--font-ui); font-variant-numeric: tabular-nums; cursor: pointer; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
 .audio-rate-trigger:hover, .audio-rate-popover:focus-within .audio-rate-trigger { border-color: rgba(47,111,94,.5); color: var(--green); }
 .audio-rate-popover.is-boosting .audio-rate-trigger { border-color: rgba(177,92,68,.5); background: #fdf3f1; color: #9a4e36; }
-.audio-rate-control {
-  position: absolute; bottom: calc(100% - 4px); left: -2px;
-  display: grid; grid-template-columns: minmax(0, 1fr) 34px; align-items: center; gap: 7px;
-  width: 0; padding: 3px 12px 3px 13px; overflow: hidden; opacity: 0; color: var(--muted);
-  /* Plegada mide unos 27px por el relleno: sin puntero no roba clics al transporte. */
-  pointer-events: none;
-  border: 1px solid transparent; border-radius: 999px; background: var(--paper);
-  transition: width .22s cubic-bezier(.32, .72, 0, 1), opacity .16s ease, border-color .18s ease, box-shadow .18s ease;
-}
-.audio-rate-popover:hover .audio-rate-control, .audio-rate-popover:focus-within .audio-rate-control { width: 196px; opacity: 1; pointer-events: auto; border-color: var(--line-strong); box-shadow: 0 6px 18px rgba(var(--shadow-rgb), .12); }
 .audio-play { flex: 0 0 auto; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--green); color: #fff; cursor: pointer; }
 .audio-play:hover { background: var(--green-dark); }
 .audio-play > span { transform: translateX(1px); font-size: 12px; }
@@ -287,37 +272,35 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .audio-skip span { font: 400 16px/1 var(--font-ui); }
 .voice-and-volume { min-width: 0; display: flex; align-items: center; gap: 4px; }
 .voice-and-volume .voice-choice { flex: 1 1 auto; }
-/*
- * Volumen estilo reproductor de música: el altavoz queda fijo y la pista se
- * despliega a su izquierda animando el ancho. Va fuera del flujo y solapada al
- * icono, así no hay hueco que cruzar con el ratón ni encoge al selector de voz,
- * y con 28px de alto se puede arrastrar sin apuntar fino.
- */
 .audio-volume-popover { position: relative; flex: 0 0 auto; display: flex; align-items: center; }
 .audio-volume-trigger { position: relative; z-index: 1; flex: 0 0 auto; width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: color .15s ease; }
 .audio-volume-trigger:hover, .audio-volume-popover:focus-within .audio-volume-trigger { color: var(--green); }
-.audio-volume-control {
-  position: absolute; top: 50%; right: calc(100% - 4px); transform: translateY(-50%);
-  display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: center; gap: 7px;
-  width: 0; padding: 3px 12px 3px 10px; overflow: hidden; opacity: 0; color: var(--muted);
-  /* Plegada mide unos 23px por el relleno: sin puntero no roba clics al selector de voz. */
+.audio-volume-control, .audio-rate-control {
+  position: absolute; z-index: 2; bottom: calc(100% - 4px); left: 50%;
+  transform: translate(-50%, 4px);
+  display: grid; grid-template-columns: 1fr; justify-items: center; gap: 8px;
+  width: 66px; padding: 15px 8px 12px; opacity: 0; visibility: hidden; color: var(--muted);
   pointer-events: none;
-  border: 1px solid transparent; border-radius: 999px; background: var(--paper);
-  transition: width .22s cubic-bezier(.32, .72, 0, 1), opacity .16s ease, border-color .18s ease, box-shadow .18s ease;
+  border: 1px solid var(--line-strong); border-radius: 18px; background: var(--paper);
+  box-shadow: 0 6px 18px rgba(var(--shadow-rgb), .12);
+  transition: opacity .16s ease, transform .16s ease, visibility .16s;
 }
-.audio-volume-popover:hover .audio-volume-control, .audio-volume-popover:focus-within .audio-volume-control { width: 196px; opacity: 1; pointer-events: auto; border-color: var(--line-strong); box-shadow: 0 6px 18px rgba(var(--shadow-rgb), .12); }
+.audio-volume-popover:hover .audio-volume-control, .audio-volume-popover:focus-within .audio-volume-control,
+.audio-rate-popover:hover .audio-rate-control, .audio-rate-popover:focus-within .audio-rate-control {
+  opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto;
+}
 /* Pista, etiqueta y cifra comunes a los dos deslizadores desplegables. */
 .audio-volume-control > span, .audio-rate-control > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.audio-volume-control input, .audio-rate-control input { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 0; background: transparent; cursor: pointer; }
-.audio-volume-control input::-webkit-slider-runnable-track, .audio-rate-control input::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: linear-gradient(to right, var(--green) var(--slider-fill, 100%), rgba(var(--ink-rgb), .18) var(--slider-fill, 100%)); }
-.audio-volume-control input::-webkit-slider-thumb, .audio-rate-control input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 15px; height: 15px; margin-top: -4.5px; border: 2px solid var(--paper); border-radius: 50%; background: var(--green); box-shadow: 0 1px 4px rgba(var(--shadow-rgb), .3); transition: transform .14s ease; }
+.audio-volume-control input, .audio-rate-control input { -webkit-appearance: none; appearance: none; writing-mode: vertical-lr; direction: rtl; width: 28px; height: 140px; margin: 0; background: transparent; cursor: pointer; }
+.audio-volume-control input::-webkit-slider-runnable-track, .audio-rate-control input::-webkit-slider-runnable-track { width: 6px; height: 100%; border-radius: 999px; background: linear-gradient(to top, var(--green) var(--slider-fill, 100%), rgba(var(--ink-rgb), .18) var(--slider-fill, 100%)); }
+.audio-volume-control input::-webkit-slider-thumb, .audio-rate-control input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 15px; height: 15px; margin-left: -4.5px; border: 2px solid var(--paper); border-radius: 50%; background: var(--green); box-shadow: 0 1px 4px rgba(var(--shadow-rgb), .3); transition: transform .14s ease; }
 .audio-volume-control input:hover::-webkit-slider-thumb, .audio-volume-control input:active::-webkit-slider-thumb,
 .audio-rate-control input:hover::-webkit-slider-thumb, .audio-rate-control input:active::-webkit-slider-thumb { transform: scale(1.15); }
-.audio-volume-control input::-moz-range-track, .audio-rate-control input::-moz-range-track { height: 6px; border-radius: 999px; background: rgba(var(--ink-rgb), .18); }
-.audio-volume-control input::-moz-range-progress, .audio-rate-control input::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--green); }
+.audio-volume-control input::-moz-range-track, .audio-rate-control input::-moz-range-track { width: 6px; height: 100%; border-radius: 999px; background: rgba(var(--ink-rgb), .18); }
+.audio-volume-control input::-moz-range-progress, .audio-rate-control input::-moz-range-progress { width: 6px; border-radius: 999px; background: var(--green); }
 .audio-volume-control input::-moz-range-thumb, .audio-rate-control input::-moz-range-thumb { width: 15px; height: 15px; border: 2px solid var(--paper); border-radius: 50%; background: var(--green); }
 .audio-volume-control input:focus-visible, .audio-rate-control input:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 999px; }
-.audio-volume-control output, .audio-rate-control output { font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.audio-volume-control output, .audio-rate-control output { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
 .highlight-toolbar { position: absolute; z-index: 12; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 7px 9px 7px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: rgba(var(--paper-rgb), .97); color: var(--ink); box-shadow: 0 8px 22px rgba(var(--shadow-rgb), .14); white-space: nowrap; }
 /* Reposa translúcida sobre el texto y recupera opacidad total al acercar el ratón. */
 .highlight-toolbar { opacity: .34; backdrop-filter: blur(6px); transition: opacity .16s ease, box-shadow .16s ease; }
@@ -617,9 +600,9 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .note-card textarea { margin-top: 4px; padding: 8px; font-size: 12px; text-transform: none; letter-spacing: normal; }
 .note-sticky-text { margin: 10px 1px 4px; color: var(--ink); font: 400 14px/1.6 var(--font-reading); white-space: pre-wrap; }
 .flashcard-preview { display: grid !important; gap: 5px !important; margin: 10px 0 3px !important; }
-.flashcard-preview strong, .flashcard-preview span { display: block; white-space: pre-wrap; }
+.flashcard-preview > strong, .flashcard-preview > span { display: block; white-space: pre-wrap; }
 .flashcard-preview strong { color: var(--ink); font: 600 14px/1.5 var(--font-reading); }
-.flashcard-preview span { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.flashcard-preview > span { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .note-reference-quote { width: 100%; max-height: 50px; display: grid; gap: 2px; margin: 7px 0 2px; padding: 5px 7px; overflow: hidden; border: 0; border-left: 2px solid rgba(39,103,86,.24); background: rgba(255,255,255,.58); color: var(--muted); font: italic 11px/1.35 var(--font-reading); text-align: left; }
 button.note-reference-quote { cursor: pointer; }
 button.note-reference-quote:hover, button.note-reference-quote:focus-visible { border-left-color: var(--green); background: rgba(39,103,86,.09); outline: 0; }
@@ -700,11 +683,15 @@ button.note-reference-quote:hover, button.note-reference-quote:focus-visible { b
 .learning-question-inline-editor button { padding: 4px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--muted); font-size: 10px; cursor: pointer; }
 .learning-question-inline-editor button:last-child { border-color: var(--green); background: var(--green); color: #fff; }
 .question-field textarea, .feynman-field textarea { padding: 11px 12px; font-size: 11px; }
-.learning-answer-input { position: relative; }
-.learning-answer-input textarea { padding-right: 43px; }
-.learning-answer-input > button { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--green); cursor: pointer; transition: background-color .15s ease, box-shadow .15s ease, color .15s ease; }
-.learning-answer-input > button:hover { background: var(--hover); }
-.learning-answer-input > button.is-listening { border-color: var(--green); background: var(--green); color: #fff; box-shadow: 0 0 0 4px rgba(47,111,94,.13); animation: answerMicPulse 1.1s ease-in-out infinite alternate; }
+.dictatable-field { width: 100%; min-width: 0; }
+.dictatable-textarea { position: relative; width: 100%; }
+.dictatable-textarea textarea { padding-right: 43px; }
+.dictatable-textarea > button { position: absolute; z-index: 1; right: 8px; bottom: 8px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--green); cursor: pointer; transition: background-color .15s ease, box-shadow .15s ease, color .15s ease; }
+.dictatable-textarea > button:hover:not(:disabled) { background: var(--hover); }
+.dictatable-textarea > button:focus-visible { outline: 2px solid rgba(47,111,94,.42); outline-offset: 2px; }
+.dictatable-textarea > button:disabled { opacity: .42; cursor: not-allowed; }
+.dictatable-textarea > button.is-listening { border-color: var(--green); background: var(--green); color: #fff; box-shadow: 0 0 0 4px rgba(47,111,94,.13); animation: answerMicPulse 1.1s ease-in-out infinite alternate; }
+.dictation-error { display: block; margin-top: 4px; color: #9a4e36; font: 500 10px/1.35 var(--font-ui); letter-spacing: 0; text-transform: none; }
 @keyframes answerMicPulse { to { box-shadow: 0 0 0 7px rgba(47,111,94,.06); } }
 .learning-question-ai-error, .flashcard-ai-error { margin: 7px 0; color: #9a4e36; font-size: 11px; line-height: 1.45; }
 .learning-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-top: 7px; }
@@ -1078,8 +1065,6 @@ button.note-reference-quote:hover, button.note-reference-quote:focus-visible { b
   .reader-bottom-cluster { width: calc(100% - 6px); gap: 3px; }
   .audio-player { padding-inline: 3px; }
   .voice-choice { grid-template-columns: minmax(84px, 1fr); padding-inline: 5px; }
-  .audio-volume-popover:hover .audio-volume-control, .audio-volume-popover:focus-within .audio-volume-control { width: 150px; }
-  .audio-rate-popover:hover .audio-rate-control, .audio-rate-popover:focus-within .audio-rate-control { width: 154px; }
   .shortcut-row { grid-template-columns: 1fr minmax(105px, 135px); }
   .evaluation-columns { grid-template-columns: 1fr; }
   .evaluation-result { grid-template-columns: 68px 1fr; gap: 12px; }
@@ -1235,3 +1220,41 @@ button.note-reference-quote:hover, button.note-reference-quote:focus-visible { b
 .floating-note-heading button:hover { background: rgba(var(--shadow-rgb), .06); }
 @keyframes note-pop-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .floating-note-editor { animation: none; } }
+
+.math-text { white-space: normal; overflow-wrap: anywhere; font-style: normal; }
+.math-text .rich-paragraph { display: block; white-space: pre-wrap; margin: 0 0 .8em; }
+.math-text > .rich-paragraph:only-child { display: inline; }
+.math-text > :first-child { margin-top: 0; }
+.math-text > :last-child { margin-bottom: 0; }
+.math-text .rich-heading { display: block; font: 700 1.08em/1.4 var(--font-sans, sans-serif); margin: 1.2em 0 .6em; }
+.math-text .rich-h1 { font-size: 1.35em; }
+.math-text .rich-h2 { font-size: 1.2em; }
+.math-text .rich-list { display: block; margin: .6em 0 .9em; padding-left: 1.55em; }
+.math-text .rich-list .rich-list { margin: .35em 0; }
+.math-text .rich-item { display: block; position: relative; margin: .45em 0; white-space: normal; }
+.math-text .rich-item > .rich-paragraph:last-child { margin-bottom: 0; }
+.math-text .rich-item::before { position: absolute; right: calc(100% + .5em); white-space: nowrap; }
+.math-text .rich-unordered > .rich-item::before { content: "•"; }
+.math-text .rich-ordered > .rich-item { counter-increment: rich-item; }
+.math-text .rich-ordered > .rich-item::before { content: counter(rich-item) "."; }
+.math-text .rich-quote { display: block; border-left: 3px solid var(--green); padding-left: .85em; margin: .8em 0; color: var(--muted); }
+.math-text .rich-code { padding: .1em .25em; border-radius: 3px; background: rgba(var(--shadow-rgb), .07); font: .88em/1.5 monospace; white-space: pre-wrap; }
+.math-text .rich-pre { display: block; overflow-x: auto; max-width: 100%; padding: .75em; background: rgba(var(--shadow-rgb), .05); border-radius: 5px; margin: .8em 0; }
+.math-text .rich-pre .rich-code { padding: 0; background: transparent; white-space: pre; }
+.math-text .rich-rule { display: block; border-top: 1px solid var(--line); margin: 1em 0; }
+.math-text .rich-table-scroll { display: block; max-width: 100%; overflow-x: auto; margin: .8em 0; }
+.math-text .rich-table { display: table; border-collapse: collapse; width: 100%; font-size: .94em; }
+.math-text .rich-thead { display: table-header-group; }
+.math-text .rich-tbody { display: table-row-group; }
+.math-text .rich-row { display: table-row; }
+.math-text .rich-cell { display: table-cell; border: 1px solid var(--line); padding: .4em .6em; min-width: 6em; text-align: left; }
+.math-text .rich-th { font-weight: 700; background: rgba(var(--shadow-rgb), .05); }
+.math-text a { color: var(--green); text-decoration: underline; }
+.math-block { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.math-text .katex { white-space: normal; overflow-wrap: normal; color: inherit; }
+.math-text .katex-display { margin: .65em 0; }
+.math-invalid { text-decoration: underline dotted; text-underline-offset: 3px; }
+.math-preview { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); font-weight: 400; font-size: 14px; line-height: 1.6; text-transform: none; letter-spacing: normal; }
+.math-preview > small { display: block; color: var(--muted); font-size: 10px; margin-bottom: 4px; }
+.note-draft-error > p, .assistant-error > p { margin: 0; }
+.session-reconnect { display: inline-block; margin-top: 6px; color: var(--green); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }

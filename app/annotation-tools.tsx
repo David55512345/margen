@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./icons";
+import { MathText } from "./math-text";
+import { DictatableTextarea } from "./dictatable-textarea";
 import type { ReaderNote } from "./study-contract";
 import { conversionDraft, findOriginNote } from "./annotation-conversion";
 
@@ -58,13 +60,13 @@ export function ConversionDialog({ source, onClose, onPrepareQuestion, onSave, o
   };
   return <dialog ref={dialog} className="annotation-dialog" aria-labelledby="conversion-title" onCancel={(event) => { if (busy) event.preventDefault(); else onClose(); }} onClose={onClose}>
     <header><div><small>CONVERSIÓN CON ORIGEN</small><h2 id="conversion-title">{flashcard ? "Convertir en flashcard" : "Convertir en nota"}</h2></div><button type="button" disabled={Boolean(busy)} onClick={onClose} aria-label="Cerrar conversión"><Icon name="close" /></button></header>
-    {result ? <><div className="annotation-dialog-body" role="status"><p>{flashcard ? "Flashcard guardada." : "Nota guardada."} El original sigue intacto y ambos están unidos por un trazo de origen en la pizarra.</p><strong>{result.front}</strong><p className="annotation-full-text">{result.back}</p></div><footer><button type="button" onClick={onClose}>Cerrar</button><button type="button" onClick={() => { onClose(); onOpenResult(result); }}>Ver {flashcard ? "flashcard" : "nota"}</button></footer></> : <>
+    {result ? <><div className="annotation-dialog-body" role="status"><p>{flashcard ? "Flashcard guardada." : "Nota guardada."} El original sigue intacto y ambos están unidos por un trazo de origen en la pizarra.</p><strong><MathText text={result.front} /></strong><p className="annotation-full-text"><MathText text={result.back} /></p></div><footer><button type="button" onClick={onClose}>Cerrar</button><button type="button" onClick={() => { onClose(); onOpenResult(result); }}>Ver {flashcard ? "flashcard" : "nota"}</button></footer></> : <>
       <div className="annotation-dialog-body">
         <p>Se creará una {flashcard ? "flashcard" : "nota"} nueva, conservando el original, su referencia al libro y un vínculo entre ambas. Revisa el contenido antes de guardar.</p>
         <small>{source.chapterTitle}</small>
-        {flashcard && <label>Pregunta<textarea value={draft.front} onChange={(event) => setDraft({ ...draft, front: event.target.value })} maxLength={8000} rows={3} disabled={Boolean(busy)} /></label>}
+        {flashcard && <label htmlFor="conversion-front">Pregunta<DictatableTextarea id="conversion-front" value={draft.front} onValueChange={(front) => setDraft({ ...draft, front })} dictationLabel="Dictar pregunta" maxLength={8000} rows={3} disabled={Boolean(busy)} /></label>}
         {flashcard && <button type="button" className="annotation-ai" disabled={Boolean(busy)} onClick={() => void prepare()}><Icon name="sparkles" size={13} />{busy === "ai" ? "Preparando pregunta…" : "Crear pregunta con IA"}</button>}
-        <label>{flashcard ? "Respuesta" : "Contenido de la nota"}<textarea value={draft.back} onChange={(event) => setDraft({ ...draft, back: event.target.value })} rows={8} disabled={Boolean(busy)} /></label>
+        <label htmlFor="conversion-back">{flashcard ? "Respuesta" : "Contenido de la nota"}<DictatableTextarea id="conversion-back" value={draft.back} onValueChange={(back) => setDraft({ ...draft, back })} dictationLabel={flashcard ? "Dictar respuesta" : "Dictar nota"} rows={8} disabled={Boolean(busy)} /></label>
         {draft.back.length > 24000 && <p role="alert">El contenido supera 24.000 caracteres. Acórtalo antes de guardar; el original se conservará completo.</p>}
         {error && <p className="annotation-error" role="alert">{error}</p>}
       </div>
@@ -83,7 +85,7 @@ export function AnnotationOriginDialog({ note, notes, onClose, onOpenNote }: {
   if (!origin) return null;
   return <dialog ref={dialog} className="annotation-dialog" aria-labelledby="annotation-origin-title" onCancel={onClose} onClose={onClose}>
     <header><div><small>TRAZO DE ORIGEN</small><h2 id="annotation-origin-title">{origin.kind === "comment" ? "Nota de origen" : "Flashcard de origen"}</h2></div><button type="button" onClick={onClose} aria-label="Cerrar origen"><Icon name="close" /></button></header>
-    <div className="annotation-dialog-body"><p>{origin.kind === "comment" ? "Nota" : "Flashcard"} <Icon name="arrowRight" size={12} /> {note.kind === "comment" ? "Nota" : "Flashcard"} · {new Date(note.createdAt).toLocaleDateString()}</p><small>Copia del original al convertir. {source ? "Las ediciones posteriores no cambian esta referencia." : "El original ya no está disponible; conservamos su contenido."}</small>{origin.kind === "flashcard" && <strong>{origin.front}</strong>}<p className="annotation-full-text">{origin.back}</p></div>
+    <div className="annotation-dialog-body"><p>{origin.kind === "comment" ? "Nota" : "Flashcard"} <Icon name="arrowRight" size={12} /> {note.kind === "comment" ? "Nota" : "Flashcard"} · {new Date(note.createdAt).toLocaleDateString()}</p><small>Copia del original al convertir. {source ? "Las ediciones posteriores no cambian esta referencia." : "El original ya no está disponible; conservamos su contenido."}</small>{origin.kind === "flashcard" && <strong><MathText text={origin.front} /></strong>}<p className="annotation-full-text"><MathText text={origin.back} /></p></div>
     <footer><button type="button" onClick={onClose}>Cerrar</button>{source && <button type="button" onClick={() => { onClose(); onOpenNote(source); }}>Abrir original</button>}</footer>
   </dialog>;
 }

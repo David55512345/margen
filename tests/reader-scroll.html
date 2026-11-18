@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Regresión de scroll · Margen</title>
+<link rel="stylesheet" href="/app/globals.css">
+<style>body{overflow:auto;padding:20px}#viewer{height:440px;border:1px solid #ddd;margin:12px 0}pre{white-space:pre-wrap}button{padding:10px}footer{display:flex;gap:200px;justify-content:center;margin-top:240px}</style></head>
+<body><h1>Prueba de scroll — 4000 párrafos en un capítulo</h1>
+<button id="run">Ejecutar comparación y regresiones</button><pre id="result">Preparado</pre><div id="viewer"></div>
+<footer>
+<div class="audio-rate-popover"><button class="audio-rate-trigger">1×</button><label class="audio-rate-control"><span>Velocidad</span><input aria-label="Velocidad" aria-orientation="vertical" type="range" min="0.5" max="2" step="0.05" value="1"><output>1×</output></label></div>
+<div class="audio-volume-popover"><button class="audio-volume-trigger" aria-label="Volumen">🔊</button><label class="audio-volume-control"><span>Volumen</span><input aria-label="Volumen" aria-orientation="vertical" type="range" min="0" max="1" step="0.05" value="1"><output>100%</output></label></div>
+</footer>
+<script>window.addEventListener("error", event => {document.querySelector("#result").textContent += "\n" + event.message;}); window.addEventListener("unhandledrejection", event => {document.querySelector("#result").textContent += "\n" + event.reason;});</script>
+<script src="/node_modules/jszip/dist/jszip.min.js"></script>
+<script src="/node_modules/epubjs/dist/epub.min.js"></script>
+<script type="module">
+const result = document.querySelector("#result");
+result.textContent = "Cargando librerías…";
+let prepareScrollLocations;
+try {
+  ({ prepareScrollLocations } = await import("/app/reader-scroll.ts"));
+  result.textContent = "Listo para ejecutar";
+} catch(error) { result.textContent = `Error de carga: ${error.stack}`; }
+const log = (text) => { result.textContent += text + "\n"; };
+const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+const assert = (condition, label) => { if (!condition) throw Error(label); };
+for (const input of document.querySelectorAll('input')) {
+  input.oninput = () => {
+    const rate = input.max === "2";
+    input.nextElementSibling.value = rate ? `${Number(input.value)}×` : `${Math.round(input.value*100)}%`;
+    input.parentElement.style.setProperty("--slider-fill", `${(input.value-input.min)/(input.max-input.min)*100}%`);
+  };
+  input.oninput();
+}
+let rendition, book;
+document.querySelector("#run").onclick = async function () {
+  this.disabled = true;
+  result.textContent = "";
+  try {
+    rendition?.destroy(); book?.destroy();
+    const zip = new JSZip();
+    zip.file("mimetype", "application/epub+zip");
+    zip.file("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+    zip.file("content.opf", '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">scroll-stress</dc:identifier><dc:title>Scroll de prueba</dc:title><dc:language>es</dc:language></metadata><manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="text"/></spine></package>');
+    const paragraphs = Array.from({length:4000}, (_, i) => `<p id="p${i}">${Array.from({length:5}, (_,j)=>`<span class="lector-sentence">Párrafo ${i}, frase ${j}. Leer, pensar y conservar nuestras anotaciones debe ser sencillo. </span>`).join("")}<span class="lector-note-reference-icon">✎</span></p>`).join("");
+    zip.file("text.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Prueba</title><style>p{font:18px/1.6 Georgia;margin:20px 0}.lector-sentence{background:#fffae5}</style></head><body>${paragraphs}</body></html>`);
+    book = ePub(await zip.generateAsync({type:"arraybuffer"}));
+    rendition = book.renderTo("viewer", {width:"100%",height:440,flow:"scrolled-doc",manager:"default"});
+    await rendition.started;
+    const manager = rendition.manager;
+    const baseline = manager.currentLocation;
+    await prepareScrollLocations(rendition);
+    await rendition.display(); await frame();
+    const container = manager.container;
+    let baselineMs = 0, fixedMs = 0;
+    const verifyLocation = (locations) => {
+      assert(locations?.length, "Sin posición");
+      const contents = rendition.getContents()[0];
+      const range = contents.range(locations[0].mapping.start);
+      assert(range?.startContainer, "CFI no restaurable");
+      const rect = range.getBoundingClientRect();
+      assert(Math.abs(rect.top - container.scrollTop) < 120, `Posición incorrecta: ${rect.top} / ${container.scrollTop}`);
+    };
+    for (const percent of [.1,.5,.9]) {
+      container.scrollTop = (container.scrollHeight-container.clientHeight)*percent; await frame();
+      let start = performance.now(); baseline.call(manager); baselineMs += performance.now()-start;
+      start = performance.now(); const location = manager.currentLocation(); const elapsed = performance.now()-start; fixedMs += elapsed;
+      verifyLocation(location);
+      log(`Posición ${percent*100}%: ${elapsed.toFixed(1)} ms, CFI correcto`);
+    }
+    log(`Comparación: antes ${baselineMs.toFixed(1)} ms / ahora ${fixedMs.toFixed(1)} ms (3 consultas)`);
+    const timings = [];
+    for (let i=0;i<100;i++) {
+      container.scrollTop=(container.scrollHeight-container.clientHeight)*(i%20)/20;
+      await frame(); const start=performance.now(); verifyLocation(manager.currentLocation()); timings.push(performance.now()-start);
+    }
+    log(`100 desplazamientos: máximo ${Math.max(...timings).toFixed(1)} ms, mediana ${timings.sort((a,b)=>a-b)[50].toFixed(1)} ms`);
+    rendition.themes.fontSize("120%"); rendition.resize(740,440); await rendition.display(); await frame();
+    container.scrollTop=(container.scrollHeight-container.clientHeight)*.7; await frame(); verifyLocation(manager.currentLocation());
+    log("Cambio de fuente y anchura: posición correcta");
+    rendition.flow("paginated"); await rendition.display(); await frame();
+    assert(manager.currentLocation()?.length, "Paginación sin posición");
+    rendition.flow("scrolled-doc"); await rendition.display(); await frame();
+    container.scrollTop=(container.scrollHeight-container.clientHeight)*.8; await frame(); verifyLocation(manager.currentLocation());
+    log("Página → scroll: correcto. PRUEBAS COMPLETADAS");
+  } catch(error) { log(`ERROR: ${error.stack}`); }
+  finally { this.disabled=false; }
+};
+</script></body></html>

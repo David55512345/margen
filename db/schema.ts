@@ -1,5 +1,6 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { AnnotationOrigin } from "../app/annotation-conversion";
+import type { TextAnchor } from "../app/text-anchor";
 
 export const readerNotes = sqliteTable("reader_notes", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -13,6 +14,7 @@ export const readerNotes = sqliteTable("reader_notes", {
   back: text("back").notNull(),
   anchorLabel: text("anchor_label"),
   anchorCfi: text("anchor_cfi"),
+  textAnchor: text("text_anchor", { mode: "json" }).$type<TextAnchor>(),
   quote: text("quote"),
   color: text("color"),
   highlightId: text("highlight_id"),

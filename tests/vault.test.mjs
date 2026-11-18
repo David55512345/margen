@@ -114,9 +114,54 @@ function mockIDB() {
 async function loadStore() {
   const source = await readFile(new URL("../app/vault-store.ts", import.meta.url), "utf8");
   const coreURL = new URL("../app/vault-core.ts", import.meta.url).href;
-  const compiled = ts.transpileModule(source.replace('from "./vault-core"', `from "${coreURL}"`), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+  const compiled = ts.transpileModule(source.replace('from "./vault-core"', `from "${coreURL}"`).replace('from "./api-response"', `from "${new URL("../app/api-response.ts", import.meta.url).href}"`), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}#${crypto.randomUUID()}`);
 }
+
+test("automatic folder copy imports remote notes, coalesces requests and respects permissions and cleanup", async () => {
+  const keys = ["window", "document", "localStorage", "indexedDB", "navigator", "fetch"];
+  const originals = Object.fromEntries(keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const directory = new Directory("Automatic library");
+  const events = new Map();
+  let tick; let calls = 0; let cleared = false;
+  const eventTarget = { addEventListener: (key, fn) => events.set(key, fn), removeEventListener: (key) => events.delete(key) };
+  Object.defineProperties(globalThis, {
+    window: { configurable: true, value: { ...eventTarget, isSecureContext: true, showDirectoryPicker: async () => directory, setInterval: (fn) => { tick = fn; return 1; }, clearInterval: () => { cleared = true; } } },
+    document: { configurable: true, value: { ...eventTarget, visibilityState: "visible" } },
+    localStorage: { configurable: true, value: mockStorage() }, indexedDB: { configurable: true, value: mockIDB() },
+    navigator: { configurable: true, value: { onLine: true, locks: { request: async (_key, fn) => fn() } } },
+    fetch: { configurable: true, value: async (url) => {
+      calls++;
+      if (url === "/api/library") return Response.json({ books: [{ bookId: book.id, bookKey: book.key, title: book.title, author: book.author, fileName: book.fileName }] });
+      if (url.startsWith("/api/library?")) return new Response(bytes);
+      return Response.json({ values: { notes: [{ id: 2, back: "Remote note", updatedAt: "2026-10-03" }] } });
+    } },
+  });
+  try {
+    const store = await loadStore();
+    const stop = store.startAutomaticVaultCopy();
+    await store.chooseVault(true);
+    const first = store.copyCloudLibraryToVault();
+    assert.equal(store.copyCloudLibraryToVault(), first);
+    await first;
+    const folder = await bookDirectory(directory, book.id);
+    assert.equal(JSON.parse(folder.files.get("datos.json")).values.notes[0].back, "Remote note");
+    await store.saveVaultValues(book.key, { notes: [{ id: 1, back: "Local note", updatedAt: "2026-10-03" }] });
+    tick(); await store.copyCloudLibraryToVault();
+    assert.deepEqual(JSON.parse(folder.files.get("datos.json")).values.notes.map((note) => note.id).sort(), [1, 2]);
+    const before = calls;
+    document.visibilityState = "hidden"; tick();
+    assert.equal(calls, before);
+    document.visibilityState = "visible"; directory.permission = "denied";
+    await assert.rejects(store.copyCloudLibraryToVault(), /Autoriza/);
+    assert.equal(store.getVaultStatus().state, "permission");
+    assert.equal(calls, before);
+    stop(); assert.equal(cleared, true); assert.equal(events.size, 0);
+    tick(); assert.equal(calls, before);
+  } finally {
+    for (const [key, descriptor] of Object.entries(originals)) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
+  }
+});
 
 test("a real-folder contract survives cleared browser storage, recovers notes and verifies the EPUB", async () => {
   const originals = Object.fromEntries(["window", "localStorage", "indexedDB", "navigator", "location", "fetch"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -143,7 +188,19 @@ test("a real-folder contract survives cleared browser storage, recovers notes an
     // A new module/browser session, no handles or local storage: only the folder survives.
     storage.clear(); idb.clear();
     const restored = await loadStore();
+    // An already-open reader can queue an empty cloud snapshot while Chrome is
+    // still waiting for folder permission. It must not win over the backup.
+    await restored.registerVaultBook(book);
+    await restored.saveVaultValues(book.key, { notes: [], highlights: [] });
     await restored.chooseVault(false);
+    await restored.saveVaultValues(book.key, { drafts: {} });
+    await restored.flushVault();
+    // Connecting an existing folder must preload its snapshot before any
+    // already-open reader request can write an empty account response.
+    const immediate = await (await restored.vaultFetch(`/api/notes?bookKey=${book.key}`)).json();
+    assert.deepEqual(immediate.notes, notes);
+    const beforeHydration = JSON.parse((await bookDirectory(directory, book.id)).files.get("datos.json"));
+    assert.deepEqual(beforeHydration.values.notes, notes);
     await restored.hydrateVaultBook(book);
     assert.deepEqual((await restored.vaultFetch(`/api/notes?bookKey=${book.key}`)).status, 200);
     assert.deepEqual((await (await restored.vaultFetch(`/api/notes?bookKey=${book.key}`)).json()).notes, notes);

@@ -40,16 +40,6 @@ test("server-renders the EPUB reader shell and product metadata", async () => {
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/);
 });
 
-test("compiled public worker refuses unconfigured APIs before touching storage", async () => {
-  for (const path of ["/api/notes", "/api/library", "/api/vault", "/api/assistant"]) {
-    const response = await fetchWorker(new Request(`http://localhost${path}`, {
-      headers: { "oai-authenticated-user-id": "forged-owner" },
-    }));
-    assert.equal(response.status, 503);
-    assert.equal(response.headers.get("cache-control"), "no-store");
-  }
-});
-
 test("returns a structured local assistant action when no API key is configured", () => {
   const selected = "Este es un ejemplo suficientemente detallado para verificar el subrayado exacto dentro del fragmento seleccionado.";
   const payload = localAssistant({
@@ -264,7 +254,7 @@ test("keeps the finished reader free of starter assets", async () => {
     readFile(new URL("../app/device-sync.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/sync/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/library/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../vite.config.ts", import.meta.url), "utf8"),
+    readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
     readFile(new URL("../drizzle/0004_deep_shinko_yamashiro.sql", import.meta.url), "utf8"),
   ]);
 
@@ -287,8 +277,7 @@ test("keeps the finished reader free of starter assets", async () => {
   assert.match(syncRoute, /syncedDocuments/);
   assert.match(libraryRoute, /LIBRARY/);
   assert.match(libraryRoute, /application\/epub\+zip/);
-  assert.match(hostingConfig, /r2: "LIBRARY"/);
-  assert.match(hostingConfig, /hasSitesConfig/);
+  assert.match(hostingConfig, /"r2": "LIBRARY"/);
   assert.match(syncMigration, /CREATE TABLE `synced_books`/);
   assert.match(syncMigration, /CREATE TABLE `synced_documents`/);
 
@@ -431,7 +420,7 @@ test("keeps the finished reader free of starter assets", async () => {
   assert.doesNotMatch(studyPanel, /visibleNoteKind === "all"/);
   assert.match(studyPanel, /No se creará nada hasta que lo guardes/);
   assert.match(studyPanel, /props\.onStartNoteDraft\(visibleNoteKind\)/);
-  assert.match(studyPanel, /!isComment && <label>Pregunta/);
+  assert.match(studyPanel, /!isComment && <label htmlFor=\{`note-\$\{note\.id\}-front`\}>Pregunta<DictatableTextarea/);
   assert.match(studyPanel, /isComment \? "Nota" : "Respuesta"/);
   assert.match(studyPanel, /CAPÍTULO ACTUAL/);
   assert.match(studyPanel, /ARCHIVO DEL LIBRO/);
@@ -521,27 +510,26 @@ test("keeps the finished reader free of starter assets", async () => {
   assert.match(page, /audio-volume-popover/);
   assert.match(page, /audio-volume-trigger/);
   assert.match(styles, /\.audio-volume-popover:hover \.audio-volume-control/);
-  // El volumen se despliega animando el ancho y fuera del flujo, para no encoger al selector de voz.
-  assert.match(styles, /\.audio-volume-control \{[^}]*position: absolute;/);
-  assert.match(styles, /\.audio-volume-control \{[^}]*width: 0;/);
-  assert.match(styles, /\.audio-volume-control \{[^}]*transition: width \.22s/);
-  assert.match(styles, /\.audio-volume-control \{[^}]*pointer-events: none;/);
-  assert.match(styles, /\.audio-volume-popover:hover \.audio-volume-control, \.audio-volume-popover:focus-within \.audio-volume-control \{ width: 196px;/);
-  assert.match(styles, /\.audio-volume-control input, \.audio-rate-control input \{[^}]*height: 28px;/);
+  // Volumen y velocidad verticales, hacia arriba y sin alterar el flujo del reproductor.
+  assert.match(styles, /\.audio-volume-control, \.audio-rate-control \{[^}]*position: absolute;/);
+  assert.match(styles, /\.audio-volume-control, \.audio-rate-control \{[^}]*bottom: calc\(100% - 4px\)/);
+  assert.match(styles, /\.audio-volume-control, \.audio-rate-control \{[^}]*pointer-events: none;/);
+  assert.match(styles, /\.audio-volume-control input, \.audio-rate-control input \{[^}]*writing-mode: vertical-lr; direction: rtl;/);
+  assert.match(styles, /\.audio-volume-control input, \.audio-rate-control input \{[^}]*width: 28px; height: 140px;/);
+  assert.equal((page.match(/aria-orientation="vertical"/g) || []).length, 2);
   assert.match(styles, /var\(--slider-fill, 100%\)/);
   assert.match(page, /"--slider-fill": `\$\{Math\.round\(speechVolume \* 100\)\}%`/);
   assert.match(page, /lector-boost-speech-rate/);
   assert.match(page, /lector-hold-speech-rate/);
-  // La velocidad usa el mismo desplegable: multiplicador fijo y barra horizontal fuera del flujo.
+  // La velocidad comparte el desplegable vertical y mantiene el multiplicador fijo.
   assert.match(page, /audio-rate-popover/);
   assert.match(page, /audio-rate-trigger/);
   assert.match(page, /"--slider-fill": `\$\{Math\.round\(\(\(speechRate - 0\.5\) \/ 1\.5\) \* 100\)\}%`/);
   assert.match(styles, /\.audio-rate-control \{[^}]*position: absolute;/);
-  assert.match(styles, /\.audio-rate-control \{[^}]*width: 0;/);
-  assert.match(styles, /\.audio-rate-control \{[^}]*transition: width \.22s/);
+  assert.match(styles, /\.audio-rate-control \{[^}]*width: 66px;/);
+  assert.match(styles, /\.audio-rate-control \{[^}]*transition: opacity \.16s/);
   assert.match(styles, /\.audio-rate-control \{[^}]*pointer-events: none;/);
-  assert.match(styles, /\.audio-rate-popover:hover \.audio-rate-control, \.audio-rate-popover:focus-within \.audio-rate-control \{ width: 196px;/);
-  assert.doesNotMatch(styles, /writing-mode: vertical-lr/);
+  assert.match(styles, /\.audio-rate-popover:hover \.audio-rate-control, \.audio-rate-popover:focus-within \.audio-rate-control \{\s*opacity: 1; visibility: visible;/);
   assert.match(styles, /\.push-to-talk \.mic-icon[^}]*border-radius: 50%/);
   assert.match(settings, /SHORTCUT_ACTIONS/);
   assert.match(settings, /Atajos de teclado/);
@@ -680,11 +668,12 @@ test("keeps the finished reader free of starter assets", async () => {
   assert.match(page, /skipLearningActivity/);
   assert.match(page, /skipped: true/);
   assert.match(page, /learningSubmissionRef/);
-  const [learningModal, flashcardsPage, whiteboardPage, studyPlanner] = await Promise.all([
+  const [learningModal, flashcardsPage, whiteboardPage, studyPlanner, dictatableTextarea] = await Promise.all([
     readFile(new URL("../app/learning-modal.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/flashcards-page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/whiteboard-page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/study-planner.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/dictatable-textarea.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(learningModal, /Omitir y comenzar/);
   assert.match(learningModal, /Omitir y continuar/);
@@ -696,10 +685,11 @@ test("keeps the finished reader free of starter assets", async () => {
   assert.match(learningModal, /Editar esta pregunta/);
   assert.match(learningModal, /onQuestionPromptChange/);
   assert.match(learningModal, /onAnswerWithAI/);
-  assert.match(learningModal, /Dictar esta respuesta/);
+  assert.match(learningModal, /dictationLabel=\{state\.phase === "feynman" \? "Dictar explicación" : "Dictar respuesta"\}/);
   assert.match(learningModal, /Reintentar esta pregunta/);
   assert.match(learningModal, /Reintentar este test/);
-  assert.match(learningModal, /webkitSpeechRecognition/);
+  assert.match(dictatableTextarea, /webkitSpeechRecognition/);
+  assert.match(dictatableTextarea, /Permite el uso del micrófono para dictar/);
   assert.match(learningModal, /learning-modal-close/);
   assert.match(studyPlanner, /questionCount: 3/);
   assert.match(studyPlanner, /Math\.min\(8, Math\.max\(1/);

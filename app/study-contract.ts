@@ -146,6 +146,7 @@ export type ReaderNote = {
   back: string;
   anchorLabel: string | null;
   anchorCfi: string | null;
+  textAnchor?: import("./text-anchor").TextAnchor | null;
   quote: string | null;
   color: HighlightColor | null;
   highlightId: string | null;

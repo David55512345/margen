@@ -2,6 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "../../../db";
 import { readerNotes } from "../../../db/schema";
 import { originSnapshot } from "../../annotation-conversion";
+import { readTextAnchor } from "../../text-anchor";
 
 function ownerKey(request: Request) {
   return request.headers.get("oai-authenticated-user-id") || "site-owner";
@@ -11,7 +12,37 @@ function clean(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-export async function GET(request: Request) {
+class InvalidNoteRequest extends Error {}
+
+async function readPayload(request: Request): Promise<Record<string, unknown>> {
+  let payload: unknown;
+  try { payload = await request.json(); } catch { throw new InvalidNoteRequest(); }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new InvalidNoteRequest();
+  return payload as Record<string, unknown>;
+}
+
+async function noteResponse(operation: () => Promise<Response>): Promise<Response> {
+  try {
+    const response = await operation();
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  } catch (error) {
+    const invalid = error instanceof InvalidNoteRequest;
+    // Never expose database queries, note contents or the framework's HTML error page.
+    if (!invalid) console.error("[Margen] Notes storage request failed", error instanceof Error ? error.name : "UnknownError");
+    return Response.json({ error: invalid
+      ? "La solicitud de la nota no es válida. Tu texto sigue abierto."
+      : "No se pudo acceder a tus anotaciones en este momento. Tu texto sigue abierto; vuelve a intentarlo en un momento." },
+    { status: invalid ? 400 : 503, headers: { "Cache-Control": "private, no-store" } });
+  }
+}
+
+export function GET(request: Request) { return noteResponse(() => getNotes(request)); }
+export function POST(request: Request) { return noteResponse(() => createNote(request)); }
+export function PATCH(request: Request) { return noteResponse(() => updateNote(request)); }
+export function DELETE(request: Request) { return noteResponse(() => deleteNotes(request)); }
+
+async function getNotes(request: Request) {
   const bookKey = clean(new URL(request.url).searchParams.get("bookKey"), 500);
   if (!bookKey) return Response.json({ error: "bookKey es obligatorio." }, { status: 400 });
 
@@ -22,8 +53,8 @@ export async function GET(request: Request) {
   return Response.json({ notes });
 }
 
-export async function POST(request: Request) {
-  const payload = await request.json() as Record<string, unknown>;
+async function createNote(request: Request) {
+  const payload = await readPayload(request);
   const now = new Date().toISOString();
   if (payload.sourceNoteId !== undefined) {
     const owner = request.headers.get("oai-authenticated-user-id");
@@ -68,6 +99,7 @@ export async function POST(request: Request) {
     back: clean(payload.back, 24_000),
     anchorLabel: clean(payload.anchorLabel, 500) || null,
     anchorCfi: clean(payload.anchorCfi, 2_000) || null,
+    textAnchor: readTextAnchor(payload.textAnchor),
     quote: clean(payload.quote, 8_000) || null,
     color: clean(payload.color, 20) || null,
     highlightId: clean(payload.highlightId, 200) || null,
@@ -83,8 +115,8 @@ export async function POST(request: Request) {
   return Response.json({ note }, { status: 201 });
 }
 
-export async function PATCH(request: Request) {
-  const payload = await request.json() as Record<string, unknown>;
+async function updateNote(request: Request) {
+  const payload = await readPayload(request);
   const detachHighlightId = clean(payload.detachHighlightId, 200);
   const detachBookKey = clean(payload.bookKey, 500);
   if (detachHighlightId && detachBookKey) {
@@ -125,7 +157,7 @@ export async function PATCH(request: Request) {
   return Response.json({ note });
 }
 
-export async function DELETE(request: Request) {
+async function deleteNotes(request: Request) {
   const searchParams = new URL(request.url).searchParams;
   const bookKey = clean(searchParams.get("bookKey"), 500);
   if (bookKey) {

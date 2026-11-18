@@ -3,6 +3,7 @@ import {
   validBook, validBookData, validManifest, writeFile, writeJSON,
   type VaultBook, type VaultBookData, type VaultDirectory, type VaultManifest, type VaultRecord,
 } from "./vault-core";
+import { CONNECTION_ERROR, jsonAPIOptions, normalizeAPIResponse } from "./api-response";
 
 export type VaultStatus = { state: "unlinked" | "permission" | "saving" | "ready" | "error"; name: string; message: string; savedAt: string | null; books: VaultBook[] };
 const initialStatus: VaultStatus = { state: "unlinked", name: "", message: "Sin carpeta conectada", savedAt: null, books: [] };
@@ -13,10 +14,12 @@ let remembered: VaultDirectory | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 let pending = 0;
 let initializePromise: Promise<void> | null = null;
+let libraryCopy: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 const knownBooks = new Map<string, VaultBook>();
 const memory = new Map<string, VaultBookData>();
 const dirtyValues = new Map<string, VaultRecord>();
+const RECOVERY_SCOPES = ["notes", "progress", "highlights", "whiteboard", "review", "chats", "position"] as const;
 
 export const getVaultStatus = () => status;
 export const getVaultServerStatus = () => initialStatus;
@@ -56,10 +59,44 @@ async function attach(directory: VaultDirectory, create: boolean) {
       await writeFile(directory, "LEEME-MARGEN.txt", "BIBLIOTECA MARGEN\n\nEsta carpeta contiene tus libros y tu trabajo. Puedes copiarla completa a otro disco.\nEn Margen: Perfil > Carpeta de Margen > Abrir carpeta existente.\n\nlibros/<identificador>/libro.epub: EPUB original, sin modificar.\nlibros/<identificador>/datos.json: notas, flashcards, subrayados, chats, estudio, pizarra y progreso disponibles.\n*.anterior.json: última copia completa anterior.\nconfiguracion.json: preferencias de este dispositivo (sin contraseñas).\n\nLos archivos se actualizan mientras Margen está abierto y tiene permiso. La IA y la sincronización necesitan internet.\nNo edites la misma carpeta simultáneamente desde programas externos. No contiene claves de acceso.\n");
     }
   }
-  root = directory; manifest = next; remembered = directory; memory.clear();
+  root = directory; manifest = next; remembered = directory; memory.clear(); knownBooks.clear();
   for (const book of next.books) knownBooks.set(book.key, book);
+  // Load every portable snapshot before announcing that the folder is ready.
+  // The reader may already have a book open when a folder is attached; without
+  // this preload, its empty cloud/account state can be saved over datos.json
+  // before the user has a chance to press "Recuperar datos".
+  await Promise.all(next.books.map((book) => readVaultBookData(book)));
   report({ state: "ready", name: directory.name, books: next.books, message: "Carpeta conectada", savedAt: null });
   await rememberHandle(directory).catch(() => undefined);
+}
+
+function hasPortableContent(value: unknown) {
+  if (Array.isArray(value)) return value.length > 0;
+  if (value && typeof value === "object") return Object.keys(value).length > 0;
+  return value !== null && value !== undefined && value !== "";
+}
+
+function protectPendingRecovery(bookKey: string, pending: VaultRecord) {
+  const portable = cachedVaultValues(bookKey);
+  const protectedValues = { ...pending };
+  for (const scope of RECOVERY_SCOPES) {
+    if (hasPortableContent(portable[scope]) && !hasPortableContent(pending[scope])) protectedValues[scope] = portable[scope];
+  }
+  return protectedValues;
+}
+
+async function attachWithoutEmptyOverwrite(directory: VaultDirectory, create: boolean) {
+  // Requests made while Chrome was waiting for folder permission are kept in
+  // memory. They can contain an empty account snapshot, so detach them before
+  // reading the portable copy and only reapply non-destructive changes.
+  const pending = new Map([...dirtyValues].map(([key, values]) => [key, { ...values }]));
+  dirtyValues.clear();
+  try { await attach(directory, create); }
+  catch (error) {
+    for (const [key, values] of pending) dirtyValues.set(key, values);
+    throw error;
+  }
+  for (const [key, values] of pending) await saveVaultValues(key, protectPendingRecovery(key, values));
 }
 
 export async function initializeVault() {
@@ -69,7 +106,7 @@ export async function initializeVault() {
     try {
       remembered = await rememberHandle();
       if (!remembered) return;
-      if (await remembered.queryPermission({ mode: "readwrite" }) === "granted") await attach(remembered, false);
+      if (await remembered.queryPermission({ mode: "readwrite" }) === "granted") await attachWithoutEmptyOverwrite(remembered, false);
       else report({ state: "permission", name: remembered.name, message: "Autoriza la carpeta para volver a guardar en ella" });
     } catch (error) { report({ state: "error", message: error instanceof Error ? error.message : "No se pudo abrir la carpeta." }); }
   })();
@@ -81,18 +118,19 @@ export async function chooseVault(create: boolean) {
   // Keep the picker on the user's click; do not await network or file work before it.
   const picker = window as unknown as { showDirectoryPicker(options: { id: string; mode: string; startIn: string }): Promise<VaultDirectory> };
   const chosen = await picker.showDirectoryPicker({ id: "margen-library", mode: "readwrite", startIn: "documents" });
+  await libraryCopy?.catch(() => undefined);
   await flushVault();
-  await attach(chosen, create);
+  await attachWithoutEmptyOverwrite(chosen, create);
 }
 
 export async function authorizeVault() {
   if (!remembered) return;
   if (await remembered.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("No se concedió permiso. Tus archivos no se han modificado.");
-  await attach(remembered, false);
-  for (const [key, values] of dirtyValues) await saveVaultValues(key, values);
+  await attachWithoutEmptyOverwrite(remembered, false);
 }
 
 export async function disconnectVault() {
+  await libraryCopy?.catch(() => undefined);
   await flushVault();
   root = null; manifest = null; remembered = null; memory.clear();
   await rememberHandle(null).catch(() => undefined);
@@ -239,6 +277,7 @@ export async function hydrateVaultBook(book: VaultBook) {
 export async function vaultFetch(input: string, init?: RequestInit): Promise<Response> {
   const url = new URL(input, typeof location === "undefined" ? "http://localhost" : location.origin);
   const method = (init?.method ?? "GET").toUpperCase();
+  const expectsJSON = url.pathname === "/api/notes" || url.pathname === "/api/assistant";
   let body: VaultRecord = {};
   try { if (typeof init?.body === "string") body = JSON.parse(init.body) as VaultRecord; } catch { /* non-JSON upload */ }
   const key = String(body.bookKey ?? body.legacyKey ?? url.searchParams.get("bookKey") ?? "");
@@ -258,8 +297,15 @@ export async function vaultFetch(input: string, init?: RequestInit): Promise<Res
     return null;
   };
   let response: Response;
-  try { response = await globalThis.fetch(input, init); }
-  catch (error) { const local = fallback(); if (local) return local; throw error; }
+  try {
+    response = await globalThis.fetch(input, expectsJSON ? jsonAPIOptions(init) : init);
+    if (expectsJSON) response = await normalizeAPIResponse(response);
+  } catch (error) {
+    const local = fallback();
+    if (local) return local;
+    if (expectsJSON && !(error instanceof Error && error.name === "AbortError")) throw new Error(CONNECTION_ERROR);
+    throw error;
+  }
   if (!response.ok) return (response.status >= 500 ? fallback() : null) ?? response;
   if (!book || !["/api/notes", "/api/progress", "/api/memory", "/api/analysis"].includes(url.pathname)) return response;
   let result: VaultRecord = {};
@@ -289,8 +335,48 @@ export async function vaultFetch(input: string, init?: RequestInit): Promise<Res
   return response;
 }
 
-export async function copyCloudLibraryToVault() {
+export function copyCloudLibraryToVault(): Promise<void> {
+  if (libraryCopy) return libraryCopy;
+  libraryCopy = performCloudLibraryCopy().finally(() => { libraryCopy = null; });
+  return libraryCopy;
+}
+
+// Query only while this browser can write to the selected folder. Permission
+// prompts require a user click and are never triggered by the background task.
+export function startAutomaticVaultCopy() {
+  let stopped = false;
+  let observedRoot: VaultDirectory | null = null;
+  const refresh = () => {
+    if (stopped || !root || status.state === "permission" || document.visibilityState === "hidden" || navigator.onLine === false) return;
+    void copyCloudLibraryToVault().catch((error) => {
+      if (!stopped && root && status.state !== "permission") report({ state: "error", message: `No se pudo actualizar la carpeta automáticamente. ${error instanceof Error ? error.message : "Se reintentará cuando vuelva la conexión."}` });
+    });
+  };
+  const connected = () => {
+    if (status.state === "permission") { observedRoot = null; return; }
+    if (root !== observedRoot) { observedRoot = root; if (root) queueMicrotask(refresh); }
+  };
+  const unsubscribe = subscribeVault(connected);
+  const timer = window.setInterval(refresh, 60_000);
+  window.addEventListener("focus", refresh);
+  window.addEventListener("online", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  connected();
+  return () => {
+    stopped = true; unsubscribe(); window.clearInterval(timer);
+    window.removeEventListener("focus", refresh);
+    window.removeEventListener("online", refresh);
+    document.removeEventListener("visibilitychange", refresh);
+  };
+}
+
+async function performCloudLibraryCopy() {
   if (!root) throw new Error("Conecta primero una carpeta.");
+  if (await root.queryPermission({ mode: "readwrite" }) !== "granted") {
+    report({ state: "permission", message: "Autoriza la carpeta para guardar automáticamente." });
+    throw new DOMException("Autoriza la carpeta para guardar automáticamente.", "NotAllowedError");
+  }
+  await flushVault();
   const response = await globalThis.fetch("/api/library", { cache: "no-store" });
   if (!response.ok) throw new Error("No se pudo consultar la biblioteca sincronizada. Los archivos de tu carpeta no se han eliminado.");
   const result = await response.json() as { books: Array<{ bookId: string; bookKey: string; title: string; author: string; fileName: string }> };
@@ -306,10 +392,11 @@ export async function copyCloudLibraryToVault() {
       bytes = await epub.arrayBuffer();
     }
     await registerVaultBook(book, bytes, false);
-    const localData = await readVaultBookData(book);
     const snapshot = await globalThis.fetch(`/api/vault?bookId=${encodeURIComponent(book.id)}&bookKey=${encodeURIComponent(book.key)}`, { cache: "no-store" });
     if (!snapshot.ok) throw new Error(`No se pudieron guardar las anotaciones de ${book.title}.`);
     const incoming = await snapshot.json() as { values: VaultRecord };
+    await flushVault();
+    const localData = await readVaultBookData(book);
     const values = mergeVaultCopy(localData?.values ?? {}, incoming.values);
     // Unsynced local work wins over a stale cloud copy. Cached chats belong to this device.
     for (const scope of ["highlights", "whiteboard", "review", "chats"]) {

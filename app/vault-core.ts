@@ -92,7 +92,10 @@ export function mergeRows(rows: unknown, additions: unknown, key = "id"): VaultR
   for (const row of [...(Array.isArray(rows) ? rows : []), ...(Array.isArray(additions) ? additions : [])]) {
     if (!isRecord(row) || row[key] === undefined) continue;
     const previous = map.get(row[key]);
-    if (!previous || String(row.updatedAt ?? "") >= String(previous.updatedAt ?? "")) map.set(row[key], row);
+    if (!previous || String(row.updatedAt ?? "") >= String(previous.updatedAt ?? "")) {
+      map.set(row[key], previous?.textAnchor && row.textAnchor == null
+        ? { ...row, textAnchor: previous.textAnchor } : row);
+    }
   }
   return [...map.values()];
 }

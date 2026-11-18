@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Prueba de notas repetidas · Margen</title>
+<style>body{font:18px system-ui;max-width:900px;margin:40px auto}button{padding:12px}pre{white-space:pre-wrap}iframe{width:100%;height:190px;border:1px solid #bbb}</style>
+<h1>Notas en palabras repetidas</h1><p>Prueba local sin libros ni notas del usuario.</p>
+<button id="run">Ejecutar regresiones</button><pre id="result">Preparado</pre><iframe id="fixture"></iframe>
+<script type="module">
+import { captureTextAnchor, resolveAnnotationRange, sameTextAnchor, noteMatchesHighlight } from '/app/text-anchor.ts';
+const result = document.querySelector('#result');
+const frame = document.querySelector('#fixture');
+const check = (value, label) => { if (!value) throw Error(label); result.textContent += `✓ ${label}\n`; };
+const cfi = 'epubcfi(/6/2!/4/2)';
+const secondCfi = 'epubcfi(/6/2!/4/4)';
+const html = `<p data-lector-cfi="${cfi}">Creative performances and performance of work; another performance later.</p><p data-lector-cfi="${secondCfi}">A second paragraph with performance.</p>`;
+const rangeOf = (doc, block, start, length) => { const range=doc.createRange(); range.setStart(block.firstChild,start);range.setEnd(block.firstChild,start+length);return range; };
+const iconAt = (doc, range) => {const icon=doc.createElement('button');icon.className='lector-note-reference-icon';icon.textContent='nota';const end=range.cloneRange();end.collapse(false);end.insertNode(icon);};
+document.querySelector('#run').onclick = () => {
+ result.textContent='';
+ try {
+  const doc=frame.contentDocument;doc.body.innerHTML=html;
+  const p=doc.querySelector('p');const text=p.textContent;
+  const r1=rangeOf(doc,p,text.indexOf('performances'),12);
+  const a1=captureTextAnchor(doc,r1);
+  const n1={quote:'performances',anchorCfi:cfi,textAnchor:a1};
+  check(a1?.end.offset-a1?.start.offset===12,'Primera palabra: límite exacto, sin incluir el carácter siguiente');
+  iconAt(doc,r1);
+  const tail=p.lastChild;const start=tail.data.indexOf('performance');
+  const r2=doc.createRange();r2.setStart(tail,start);r2.setEnd(tail,start+11);
+  const a2=captureTextAnchor(doc,r2);
+  const n2={quote:'performance',anchorCfi:cfi,textAnchor:a2};
+  check(a2?.start.offset===text.indexOf('performance of'),'Segunda palabra: posición propia aunque exista el icono de la primera');
+  iconAt(doc,r2);
+  check(sameTextAnchor(captureTextAnchor(doc,resolveAnnotationRange(doc,n2)),a2),'La nota permanece en la segunda aparición tras insertar sus iconos');
+  check(!noteMatchesHighlight({...n2,sectionIndex:0},{id:'h1',quote:'performance',sectionIndex:0,textAnchor:a1}),'No se vincula a otro subrayado por compartir palabra');
+  const n3={quote:'performance',anchorCfi:cfi,textAnchor:{version:1,start:{cfi,offset:text.lastIndexOf('performance')},end:{cfi,offset:text.lastIndexOf('performance')+11}}};
+  check(resolveAnnotationRange(doc,n3)?.toString()==='performance','Tercera aparición idéntica independiente');
+  const saved=JSON.parse(JSON.stringify([n1,n2,n3]));doc.body.innerHTML=html;
+  for (const note of saved) { const range=resolveAnnotationRange(doc,note);check(range?.toString()===note.quote && sameTextAnchor(captureTextAnchor(doc,range),note.textAnchor),'Recarga: restaura su posición exacta');iconAt(doc,range); }
+  doc.querySelectorAll('button').forEach(el=>el.remove());doc.body.normalize();
+  const range=resolveAnnotationRange(doc,n2);const mark=doc.createElement('mark');mark.append(range.extractContents());range.insertNode(mark);
+  const r3=resolveAnnotationRange(doc,n3);const span=doc.createElement('span');span.className='lector-sentence';span.append(r3.extractContents());r3.insertNode(span);
+  check(sameTextAnchor(captureTextAnchor(doc,resolveAnnotationRange(doc,n2)),a2),'Subrayados y fragmentos de narración no alteran los offsets');
+  const all=doc.createRange();all.selectNodeContents(span);
+  check(sameTextAnchor(captureTextAnchor(doc,all),n3.textAnchor),'Selección con límites de elemento (no sólo nodos de texto)');
+  check(resolveAnnotationRange(doc,{quote:'performance',anchorCfi:cfi})===null,'Nota antigua ambigua: no salta a la primera coincidencia');
+  doc.body.innerHTML=`<p data-lector-cfi="${cfi}">Creative performances and performance of work.</p>`;
+  check(resolveAnnotationRange(doc,{quote:'performance',anchorCfi:cfi})?.startOffset===26,'Nota antigua singular no se pega al plural performances');
+  doc.body.innerHTML=html;
+  const p2=doc.querySelectorAll('p')[1];const other=captureTextAnchor(doc,rangeOf(doc,p2,p2.textContent.indexOf('performance'),11));
+  check(resolveAnnotationRange(doc,{quote:'performance',textAnchor:other})?.startContainer.parentElement===p2,'Misma palabra en otro párrafo');
+  const cross=doc.createRange();cross.setStart(doc.querySelector('p').firstChild,50);cross.setEnd(p2.firstChild,8);
+  const crossNote={quote:cross.toString().replace(/\s+/g,' ').trim(),textAnchor:captureTextAnchor(doc,cross)};
+  check(resolveAnnotationRange(doc,crossNote)?.toString()===cross.toString(),'Selección que cruza dos párrafos');
+  doc.body.innerHTML=`<p data-lector-cfi="${cfi}">  uno\n <span>dos</span>  performance   fin </p>`;
+  const mixed=doc.querySelector('span').nextSibling;const mixedRange=doc.createRange();mixedRange.setStart(mixed,2);mixedRange.setEnd(mixed,13);
+  const mixedAnchor=captureTextAnchor(doc,mixedRange);doc.body.innerHTML=`<p data-lector-cfi="${cfi}">uno dos performance fin</p>`;
+  check(resolveAnnotationRange(doc,{quote:'performance',textAnchor:mixedAnchor})?.toString()==='performance','Espacios, saltos y etiquetas interiores normalizados');
+  check(resolveAnnotationRange(doc,{quote:'other',textAnchor:mixedAnchor})===null,'Ancla obsoleta: no adivina otro texto');
+  doc.body.innerHTML=html;
+  for(const note of saved){const r=resolveAnnotationRange(doc,note);const m=doc.createElement('mark');m.append(r.extractContents());r.insertNode(m);iconAt(doc,r);}
+  result.textContent+='TODAS LAS PRUEBAS PASARON';
+ } catch(error){ result.textContent+=`FALLO: ${error.stack}`; }
+};
+</script></html>

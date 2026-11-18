@@ -4,8 +4,13 @@
   "private": true,
   "description": "EPUB reading workspace with contextual notes, flashcards, browser speech and portable data folders.",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/David55512345/margen.git" },
-  "bugs": { "url": "https://github.com/David55512345/margen/issues" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/David55512345/margen.git"
+  },
+  "bugs": {
+    "url": "https://github.com/David55512345/margen/issues"
+  },
   "engines": {
     "node": ">=22.13.0"
   },
@@ -14,7 +19,7 @@
     "build": "vinext build",
     "start": "vinext start --hostname 127.0.0.1",
     "test": "npm run build && npm run test:unit",
-    "test:unit": "node --experimental-strip-types --test tests/rendered-html.test.mjs tests/vault.test.mjs tests/vault-api.test.mjs tests/annotation-conversion.test.mjs tests/shortcut-bindings.test.mjs tests/reader-viewport.test.mjs tests/local-access.test.mjs",
+    "test:unit": "node --experimental-strip-types --test tests/rendered-html.test.mjs tests/api-response.test.mjs tests/math-text.test.mjs tests/vault.test.mjs tests/vault-api.test.mjs tests/annotation-conversion.test.mjs tests/shortcut-bindings.test.mjs tests/reader-viewport.test.mjs tests/reader-scroll.test.mjs tests/text-anchor.test.mjs tests/local-access.test.mjs",
     "db:local": "wrangler d1 migrations apply site-creator-d1 --local --config tests/wrangler.local.json --persist-to .wrangler/state",
     "demo:epub": "node tests/create-reader-fixture.mjs",
     "check:public": "node scripts/check-public-source.mjs",
@@ -25,8 +30,11 @@
     "drizzle-orm": "0.45.2",
     "epubjs": "^0.3.93",
     "jszip": "^3.10.1",
+    "katex": "0.19.0",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.54.9",

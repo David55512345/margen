@@ -1,4 +1,4 @@
-import { saveVaultValues, saveVaultSyncValue } from "./vault-store";
+import { cachedVaultValues, saveVaultValues, saveVaultSyncValue } from "./vault-store";
 
 export type SyncScope = "highlights" | "whiteboard" | "review" | "chats";
 export type DeviceSyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
@@ -29,6 +29,12 @@ function isDirty(bookKey: string, scope: SyncScope) {
 
 function report(status: DeviceSyncStatus, onStatus?: (status: DeviceSyncStatus) => void) {
   onStatus?.(status);
+}
+
+function hasPortableContent(value: unknown) {
+  if (Array.isArray(value)) return value.length > 0;
+  if (value && typeof value === "object") return Object.keys(value).length > 0;
+  return value !== null && value !== undefined && value !== "";
 }
 
 export async function saveSyncedDocument<T>(
@@ -76,10 +82,17 @@ export async function hydrateSyncedDocument<T>(
   onStatus?: (status: DeviceSyncStatus) => void,
 ) {
   if (!bookKey || typeof window === "undefined") return localPayload;
+  const portablePayload = cachedVaultValues(bookKey)[scope] as T | undefined;
+  // Selecting an existing Margen folder is an explicit recovery action. When
+  // this account has an empty synced document, prefer the non-empty portable
+  // copy instead of letting the empty cloud record erase it.
+  const recoveryPayload = hasPortableContent(portablePayload) && !hasPortableContent(localPayload)
+    ? portablePayload as T
+    : localPayload;
   if (!navigator.onLine) { report("offline", onStatus); return localPayload; }
   if (isDirty(bookKey, scope)) {
-    await saveSyncedDocument(bookKey, scope, localPayload, onStatus);
-    return localPayload;
+    await saveSyncedDocument(bookKey, scope, recoveryPayload, onStatus);
+    return recoveryPayload;
   }
   report("syncing", onStatus);
   try {
@@ -87,12 +100,16 @@ export async function hydrateSyncedDocument<T>(
     if (!response.ok) throw new Error("sync failed");
     const body = await response.json() as { document: SyncedDocument<T> | null };
     if (body.document) {
+      if (!hasPortableContent(body.document.payload) && hasPortableContent(portablePayload)) {
+        await saveSyncedDocument(bookKey, scope, portablePayload as T, onStatus);
+        return portablePayload as T;
+      }
       await saveVaultValues(bookKey, { [scope]: body.document.payload });
       report("synced", onStatus);
       return body.document.payload;
     }
-    await saveSyncedDocument(bookKey, scope, localPayload, onStatus);
-    return localPayload;
+    await saveSyncedDocument(bookKey, scope, recoveryPayload, onStatus);
+    return recoveryPayload;
   } catch {
     report(navigator.onLine ? "error" : "offline", onStatus);
     return localPayload;

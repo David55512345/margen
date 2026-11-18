@@ -35,7 +35,7 @@ export function VaultPanel({ open, onClose, onOpenBook, onCreate }: Props) {
         <button type="button" disabled={busy || status.state === "saving"} onClick={() => void run(async () => {
           await chooseVault(true);
           if (!getVaultStatus().books.length) { await onCreate(); await copyCloudLibraryToVault(); }
-          setMessage("Carpeta conectada. Tus cambios se guardarán aquí mientras Margen esté abierto.");
+          setMessage("Carpeta conectada. La biblioteca de Sites y tus cambios se guardan automáticamente aquí mientras Margen esté abierto.");
         })}><Icon name="plus" size={14} />Crear / elegir carpeta</button>
         <button type="button" disabled={busy || status.state === "saving"} onClick={() => void run(async () => { await chooseVault(false); setMessage("Carpeta abierta. Elige un libro para continuar o recupera sus datos en tu cuenta."); })}><Icon name="archive" size={14} />Abrir carpeta existente</button>
         {status.state === "permission" && <button type="button" disabled={busy} onClick={() => void run(authorizeVault)}>Autorizar carpeta</button>}
@@ -49,10 +49,10 @@ export function VaultPanel({ open, onClose, onOpenBook, onCreate }: Props) {
         {!status.books.length && <p>No hay libros todavía. Los EPUB que abras se guardarán en esta carpeta.</p>}
         {restoreTarget && <div className="vault-confirm" role="alert"><p>Recuperar <strong>{restoreTarget.title}</strong> añadirá sus anotaciones a tu cuenta. No eliminará las actuales ni reemplazará ediciones más recientes. Una copia antigua puede recuperar notas que habías borrado.</p><button type="button" disabled={busy} onClick={() => void run(async () => { await restoreBookFromVault(restoreTarget); setRestoreTarget(null); setMessage("Datos recuperados. Abre el libro para continuar."); })}>Recuperar este libro</button><button type="button" disabled={busy} onClick={() => setRestoreTarget(null)}>Cancelar</button></div>}
         <details><summary>Contenido y recuperación</summary><p>EPUB originales, notas, flashcards, subrayados, chats, pizarra, repasos, actividades guardadas y posición de lectura. Cada libro tiene su archivo de datos y una copia anterior. Los ajustes están separados.</p><p>Los archivos no contienen contraseñas ni claves de IA. El índice de búsqueda y otros datos temporales se reconstruyen.</p><button type="button" disabled={busy} onClick={() => void run(async () => { await restoreVaultPreferences(); setMessage("Ajustes recuperados. Cierra y vuelve a abrir Margen para aplicarlos."); })}>Recuperar ajustes de esta carpeta</button></details>
-        <div className="vault-secondary"><button type="button" disabled={busy || status.state === "saving"} onClick={() => void run(async () => { await copyCloudLibraryToVault(); setMessage("Biblioteca actualizada en tu carpeta."); })}><Icon name="redo" size={13} />Traer cambios de otros dispositivos</button><button type="button" disabled={busy || status.state === "saving"} onClick={() => void run(disconnectVault)}>Desconectar sin borrar archivos</button></div>
+        <div className="vault-secondary"><button type="button" disabled={busy || status.state === "saving"} onClick={() => void run(async () => { await copyCloudLibraryToVault(); setMessage("Biblioteca de Sites guardada en esta carpeta."); })}><Icon name="redo" size={13} />Guardar biblioteca en esta carpeta</button><button type="button" disabled={busy || status.state === "saving"} onClick={() => void run(disconnectVault)}>Desconectar sin borrar archivos</button></div>
       </>}
       {(message || busy) && <p className="vault-message" role="status">{busy ? "Guardando archivos. Mantén esta ventana abierta…" : message}</p>}
     </div>
-    <footer>La carpeta se actualiza mientras Margen está abierto y tiene permiso. La IA y la sincronización siguen necesitando internet.</footer>
+    <footer>Guardado automático al conectar la carpeta, al volver a esta pestaña y cada minuto mientras esté visible. Mantén Margen abierto y autoriza la carpeta cuando Chrome lo solicite. Los cambios de Sites necesitan internet.</footer>
   </dialog>;
 }
